@@ -256,6 +256,46 @@ static void test_single_precision() {
     CHECK(std::abs(ratio - 0.5) < 1e-12, "einfache Genauigkeit: Speicher %.3f statt 0,5", ratio);
 }
 
+static void test_point_aca() {
+    // ACA auf Quadraturpunkten (v0.64) gegen ACA auf Elementpaaren: Produkt gegen eine Referenz mit eps 1e-10 (beide in double),
+    // Rang, Speicher; sigma_ext der Goldkugel mit beiden Verfahren
+    const QuadraticMesh q = quadratic_icosphere(6);
+    double ep[2], ee[2], rp[2], re[2], bp[2], be[2];
+    int ik = 0;
+    for (cplx k : {cplx(0.5, 0), cplx(0.09, 1.66)}) {
+        CurvedKernelEntries E(q, k);
+        HMatrixParams pe = curved_hmatrix_params(); pe.single_precision = false;
+        HMatrixParams pp = pe; pp.point_aca = true;
+        HMatrixParams pr = pe; pr.eps = 1e-10;
+        CurvedHMatrix He(E, pe), Hp(E, pp), Hr(E, pr);
+        std::vector<cplx> Z(E.size() * kCurvedComps * 8);
+        for (std::size_t i = 0; i < Z.size(); ++i) Z[i] = cplx(std::sin(0.37 * i), std::cos(0.91 * i));
+        std::vector<cplx> yr(E.size() * 8, cplx(0)), ye = yr, yp = yr;
+        Hr.apply(Z, yr); He.apply(Z, ye); Hp.apply(Z, yp);
+        double nr = 0, de = 0, dp = 0;
+        for (std::size_t i = 0; i < yr.size(); ++i) { nr += std::norm(yr[i]); de += std::norm(ye[i] - yr[i]); dp += std::norm(yp[i] - yr[i]); }
+        ee[ik] = std::sqrt(de / nr); ep[ik] = std::sqrt(dp / nr);
+        re[ik] = He.stats().mean_rank; rp[ik] = Hp.stats().mean_rank; be[ik] = He.stats().bytes(); bp[ik] = Hp.stats().bytes();
+        ++ik;
+    }
+    std::printf("(10) ACA auf Punkten gegen Elementpaare, 720 Elemente, Produkt gegen eps 1e-10: k aussen %.1e / %.1e, innen %.1e / %.1e\n",
+                ep[0], ee[0], ep[1], ee[1]);
+    std::printf("     Rang %.1f / %.1f und %.1f / %.1f, Speicher %.3f und %.3f\n", rp[0], re[0], rp[1], re[1], bp[0] / be[0], bp[1] / be[1]);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(ep[i] < 1e-6, "ACA auf Punkten: Produktfehler %.1e", ep[i]);
+        CHECK(ep[i] < 3 * ee[i], "ACA auf Punkten ungenauer als auf Elementpaaren: %.1e gegen %.1e", ep[i], ee[i]);
+        CHECK(bp[i] < 1.1 * be[i], "ACA auf Punkten: Speicher %.3f-fach", bp[i] / be[i]);
+    }
+    const real om = 0.5; const Medium gold{cplx(-11, 1.2)};
+    SolveOptions so; so.tol = 1e-10;
+    const auto s = quadratic_icosphere(4);
+    HMatrixParams hp = curved_hmatrix_params(); hp.point_aca = true;
+    const real a = CurvedScatteringProblem({s}, {gold}, om).solve_plane_wave(Vec3(0, 0, 1), CVec3{1.0, 0.0, 0.0}, so).sigma_ext;
+    const real b = CurvedScatteringProblem({s}, {gold}, om, Medium{}, hp).solve_plane_wave(Vec3(0, 0, 1), CVec3{1.0, 0.0, 0.0}, so).sigma_ext;
+    std::printf("     sigma_ext Gold 320: Punkte gegen Elementpaare %.1e relativ\n", std::abs(b / a - 1));
+    CHECK(std::abs(b / a - 1) < 1e-7, "ACA auf Punkten aendert sigma_ext um %.1e", std::abs(b / a - 1));
+}
+
 static void test_chiral_host() {
     // chirales Aussenmedium (v0.59): Goldkugel in chiralem Wasser gegen Mie (tools/mie_chiral_layered.py, wie test_chiral_host),
     // Kugel aus dem Aussenmedium unsichtbar, lineare Polarisation abgelehnt, Grenzfall chi -> 0, Spiegelsymmetrie
@@ -284,6 +324,7 @@ static void test_chiral_host() {
 }
 
 int main() {
+    test_point_aca();
     test_chiral_host();
     test_single_precision();
     test_sauter_schwab_orders();

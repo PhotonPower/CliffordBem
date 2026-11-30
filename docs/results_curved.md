@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1130,3 +1130,37 @@ Regel nötig.
 
 **Prüfung** (`test_curved_layered`, Teil 5): Einträge über eine Schicht d = 0,02 (d/h = 0,07) mit der Voreinstellung gegen die
 Referenz 1,3·10⁻⁶ je Paar; Nahfeldpunkte mit polar 10 × 8: 1,4·10⁻⁷ (adaptiv 6,1·10⁻⁶ in Höhe 0,3).
+
+## ACA auf Quadraturpunkten (v0.64)
+
+**Idee** (Messung nach v0.57, `prototype/curved/point_aca.cpp`): In einem zulässigen Block rechnet `block_far` mit der
+7-Punkt-Regel je Element. Die sieben Komponenten hängen linear von den vier Kernwerten G = (s, v z_x, v z_y, v z_z) ab, mit
+Koeffizienten aus der Normalen n(y_q):
+
+  K_c^{ab}(s, t) = Σ_p Σ_q (w ψ_a)(x_p) (w ψ_b)(y_q) A_c(G(x_p − y_q), n(y_q)).
+
+Die ACA auf Elementpaaren wertet für jede Zeile eine ganze Elementzeile aus (7 × 7 Punktpaare je Element) und berechnet bei
+Blöcken von im Mittel 22 × 22 Elementen und Rang 15 fast jedes Paar. Die ACA auf den Punkten approximiert stattdessen G
+(Zeilen: Punkte x, Spalten: (Kernwert, Punkt y)), wie die gemeinsame ACA der ebenen Elemente, und braucht etwa fünfmal
+weniger Kernauswertungen.
+
+**Umsetzung** (`HMatrixParams::point_aca`, nur `CurvedHMatrix`): ACA bzw. ACA+ auf G mit derselben Toleranz, dann
+
+- U(3 s + a, k) = Σ_p (w ψ_a)(x_p) u_k(x_p),
+- V(c n + 3 t + b, k) = Σ_q (w ψ_b)(y_q) A_c(w_k(y_q), n(y_q)),
+
+also dieselbe Darstellung wie bisher (U: m × r, V: 7n × r), danach dieselbe Nachkompression. Produkt, einfache Genauigkeit
+und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespeichert, Zeilen lesen dort mit. Nicht mit
+`exact_in_lowrank` (dort Elementebene). Voreinstellung zunächst aus.
+
+**Genauigkeit** (`test_curved`, Teil 10; 720 Elemente, double, Produkt gegen die Elementebene mit ε = 10⁻¹⁰):
+
+| k | Punkte: Fehler / Rang | Elementpaare: Fehler / Rang | Speicher Punkte / Elementpaare |
+|---|---:|---:|---:|
+| 0,5 (außen) | 3,5·10⁻⁸ / 12,5 | 3,6·10⁻⁸ / 12,5 | 1,000 |
+| 0,09 + 1,66i (Gold) | 1,4·10⁻⁸ / 12,9 | 1,4·10⁻⁸ / 12,9 | 1,000 |
+
+σ_ext der Goldkugel (320 Elemente) ändert sich um 7,9·10⁻⁹ relativ, weit unter der Quadratur (≈ 2·10⁻⁸).
+
+**Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
+wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.

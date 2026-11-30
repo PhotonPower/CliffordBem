@@ -2,6 +2,7 @@
 
 | Version | Inhalt | Bericht |
 |---|---|---|
+| 0.64 | ACA auf Quadraturpunkten für gekrümmte Elemente (`HMatrixParams::point_aca`, zunächst aus): ACA der vier Kernwerte (s, v z) zwischen den 7-Punkt-Regeln statt der sieben Komponenten auf Elementpaaren, Faktoren danach auf die ψ-Basis projiziert (gleiche Darstellung, Nachkompression und Produkt). 720 Elemente: Produkt so genau wie auf Elementpaaren (3,5·10⁻⁸ / 3,6·10⁻⁸ außen, 1,4·10⁻⁸ innen), gleicher Rang und Speicher; σ_ext Gold 320 ändert sich um 7,9·10⁻⁹. Laufzeitmessung auf dem Linux-Rechner ausstehend; Python `HMatrixParams.point_aca`. Test `test_curved` (10) | `docs/results_curved.md` |
 | 0.1 | Cauchy-Operator E_k, H-Matrix mit ACA (gemeinsam/komponentenweise), Kompressionsbenchmark; Speicher O(N log² N) | `docs/results_compression.md` |
 | 0.2 | Streulöser T₁ (Transmissionsabbildung J, ebene Welle, Fernfeld, GMRES), Mie-Validierung | `docs/results_scattering.md` |
 | 0.3 | Kanten-/Eck-Blockvorkonditionierung, ACA mit exakten Einträgen für gestreckte Elemente | `docs/results_cube.md` |

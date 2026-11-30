@@ -33,6 +33,9 @@ struct HMatrixParams {
                                    // Aufbau und Produkt rechnen weiter in double (nur KernelHMatrix/CurvedHMatrix, nicht Multivector)
     bool aca_plus = true;        // ACA+ statt teilpivotisierter ACA (Modi Joint und Separate, Nahfeld; v0.30): gleiche Raenge,
                                  // etwa 10 % genauer, 2-6 % mehr Aufbauzeit, robust gegen unbemerkt zu kleinen Rang
+    bool point_aca = false;      // nur CurvedHMatrix (v0.64): ACA der vier Kernwerte (s, v z) auf den Quadraturpunkten statt
+                                 // der sieben Komponenten auf Elementpaaren, Faktoren danach auf die psi-Basis projiziert;
+                                 // gleiche Darstellung und Nachkompression. Nicht mit exact_in_lowrank (dort Elementebene)
 };
 
 struct HStats {
