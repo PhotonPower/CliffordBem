@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1230,3 +1230,44 @@ Python: `near_field` (ebene Welle, Kernfeld oder Feld aus Python; das Python-Fel
 
 **Offen:** dasselbe für ebene Elemente (`LayeredScatteringProblem`), Dipole in Schichten (Quelle in einem inneren Gebiet:
 rechte Seite auf dessen Rand, Feld der Quelle im Gebiet dazu).
+
+## Dipole in Schichten, im Kern und außen (v0.67)
+
+**Formulierung.** Die Quelle liegt in einem achiralen Gebiet R₀ (Schicht, Kern oder Außenraum). Dort ist das Feld das
+Dipolfeld im Medium von R₀ plus ein in R₀ quellfreies Feld. Die Gebietsprojektion ½(u − E_{R₀}(σu)) lässt das Dipolfeld
+unverändert, denn es ist im Komplement von R₀ monogen (für das unbeschränkte Komplement mit Ausstrahlung bei k_{R₀}), und
+annulliert den quellfreien Anteil. Die rechte Seite ist daher an jeder Fläche des Randes von R₀ die Spur des Dipolfeldes,
+egal ob R₀ innen oder außen an der Fläche liegt; alle anderen Gebiete sind quellfrei. Für den Außenraum ist das die
+bisherige Anregung. Im Quellgebiet wird die Dipolspur von der Spur auf seiner Seite abgezogen und das Dipolfeld addiert
+(`near_field_source`), sonst wie v0.66.
+
+**Projektion** (`project_point_source_curved`): je Element sub = clamp(⌈4h/Abstand⌉, 2, 24) Teildreiecke mit je 7 Punkten
+auf der gekrümmten Fläche, wie `project_dipole` für ebene Elemente.
+
+**Raten** (`dipole_rates`): gesamt aus dem Streufeld am Dipolort (Darstellung von R₀ aus Spur minus Dipolspur), relativ
+zum freien Dipol in R₀; strahlend aus dem Fernfeld im Außenraum, P_rad = √ε_a/2 ∫|E_∞|² dΩ, bezogen auf
+P₀ = ωk³(|p|²/ε + |m|²/μ)/(12π) in R₀ (für den Dipol im Außenraum dasselbe wie das numerische P₀ der ebenen Elemente);
+nicht strahlend = gesamt − strahlend. Helizitätsanteile und g_lum wie `dipole_rates`.
+
+**Prüfung** (Wasser, ωa = 0,5; Mie: `tools/mie_dipole.py`, Dipol bei r = 1,3 vor der Goldkugel, Abstand 0,3):
+
+| Fall | 320 | 720 | 1 280 Elemente je Fläche |
+|---|---:|---:|---:|
+| außen, tangential, gesamt / strahlend gegen Mie | +21,1 % / +0,22 % | +3,94 % / +0,009 % | +1,12 % / +0,003 % |
+| außen, radial, gesamt / strahlend | +0,99 % / −0,11 % | +0,38 % / −0,031 % | +0,17 % / −0,010 % |
+| neutrale Schale (Wasser bis 1,4, Dipol darin), tangential | +22,0 % / −2,4 % | +4,32 % / −0,70 % | +1,24 % / −0,21 % |
+| neutrale Schale, radial | +1,21 % / +0,51 % | +0,45 % / +0,10 % | +0,19 % / +0,025 % |
+| verlustfrei (Kern ε = 4, Glas bis 1,2), Dipol in der Schale r = 1,1: nicht strahlend / gesamt | −3,4·10⁻² | −6,9·10⁻³ | −1,7·10⁻³ |
+| dasselbe, Dipol im Kern r = 0,5 | 2,4·10⁻⁴ | 5,0·10⁻⁵ | 1,6·10⁻⁵ |
+| Reziprozität p₂·E₁(x₂) = p₁·E₂(x₁), Schale–außen / Schale–Kern | 2,7·10⁻² / 4,3·10⁻³ | 1,8·10⁻² / 2,1·10⁻³ | 7,0·10⁻³ / 1,5·10⁻⁴ |
+
+Der Abstand 0,3 ist bei 320 Elementen etwa eine Elementgröße; erst ab h ≈ d/2 wird die Konvergenz asymptotisch, zuletzt
+etwa O(h⁴) (Faktor 3,5 von 720 auf 1 280; O(h⁴): 3,2). Der Dipol in der neutralen Schale verhält sich wie der außen; der
+Rest stammt von der zusätzlichen Fläche 0,1 neben dem Dipol. Am langsamsten konvergiert die Reziprozität für einen Dipol
+0,08 unter der äußeren Fläche. Für Emitter dicht an einer Fläche gilt wie bei ebenen Elementen: Das Netz braucht dort
+Elemente deutlich kleiner als der Abstand.
+
+Test `test_curved_layered`, Teil 8 (720 Elemente je Fläche). Python: `solve_dipole`, `dipole_rhs`, `dipole_rates`,
+`dipole_near_field`, `project_point_source_curved`.
+
+**Offen:** Dipole in chiralen Gebieten (Dipolfeld je Helizität), konform zum Emitter verdichtete gekrümmte Netze.

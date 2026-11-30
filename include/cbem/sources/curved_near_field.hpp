@@ -26,6 +26,11 @@ namespace cbem {
 // Spur eines beliebigen einfallenden Feldes F = sqrt(eps) E + I sqrt(mu) H in der psi-Basis (24 je Element; unterteilte
 // 7-Punkt-Regel mit sub^2 Teildreiecken auf der gekruemmten Flaeche; sub = 2 wie project_plane_wave_curved im Loeser)
 std::vector<cplx> project_incident_curved(const QuadraticMesh& m, const IncidentField& inc, const Medium& med, int sub = 2);
+// dasselbe fuer eine Punktquelle am Ort r0 (Dipol, v0.67): je Element sub = clamp(ceil(4 h / Abstand), 2, max_sub) mit dem Abstand
+// des Punktes vom Element (Schwerpunktabstand minus Umkreisradius und Woelbung); das Feld waechst zur Quelle hin wie 1/r^3
+// (wie project_dipole fuer ebene Elemente)
+std::vector<cplx> project_point_source_curved(const QuadraticMesh& m, const IncidentField& inc, const Medium& med, const Vec3& r0,
+                                              int max_sub = 24);
 // dieselbe Projektion in zwei Schritten (v0.60, fuer Felder aus Python): Quadraturpunkte (elementweise, N q) und Spur aus den
 // Feldwerten E, H an diesen Punkten
 std::vector<Vec3> projection_points_curved(const QuadraticMesh& m, int sub = 2);

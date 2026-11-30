@@ -701,6 +701,20 @@ def test_curved_layered():
     F = P.region_representation(2, r.h, x)
     assert F.shape == (3, 8) and np.abs(F[2]).max() > 100 * np.abs(F[0]).max()   # Kern: Feld im Kern, ausserhalb (fast) null
     assert raises(ValueError, P.region_representation, 0, r.h, x)
+    # Dipol in der Schale (v0.67): rechte Seite nur am Rand der Schale, Raten, Feld, chirales Gebiet abgelehnt
+    r0, pz = (0.0, 0.0, 1.1), (0.0, 0.0, 1.0)
+    bd, reg = P.dipole_rhs(r0, pz)
+    assert reg == 1 and len(bd) == 24 * 160 and np.abs(bd).max() > 0
+    rd = P.solve_dipole(r0, pz, options=so)
+    R = P.dipole_rates(rd.h, r0, pz)
+    assert R.total > 0 and R.radiative > 0 and R.nonradiative > 0          # Goldkern absorbiert
+    nf = P.dipole_near_field(rd.h, r0, pz, (0, 0, 0), np.array([[0, 0, 1.15], [0, 0, 2.0]]))
+    assert list(nf["region"]) == [1, 0] and nf["enhancement"][0] > nf["enhancement"][1]
+    b2 = cb.project_point_source_curved(q2, cb.DipoleField(cb.Medium(eps=2.0), 0.5, (0, 0, 1.3), pz), cb.Medium(eps=2.0), (0, 0, 1.3))
+    assert len(b2) == 24 * 80
+    gc = cb.CurvedLayeredGeometry()
+    gc.add_coated_body(q2, gold, [cb.Coating(0.2, cb.Medium(eps=2.25, chi=0.1))])
+    assert raises(ValueError, cb.CurvedLayeredScatteringProblem(gc, 0.5).dipole_rhs, r0, pz)
 
 
 def test_gmsh_second_order():

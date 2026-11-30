@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "cbem/geometry/sauter_schwab.hpp"
 #include "cbem/problems/curved_problem.hpp"
 #include "cbem/solvers/gmres.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
@@ -153,11 +154,7 @@ LayeredResult CurvedLayeredScatteringProblem::solve_rhs(const std::vector<cplx>&
         throw std::invalid_argument("CurvedLayeredScatteringProblem::solve_rhs: rechte Seite der Laenge 24 N auf exterior_mesh() erwartet");
     std::vector<cplx> b(T_->size(), cplx(0));
     for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * ext_el_[l] + q] = be[24 * l + q];
-    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->apply(x, y); };
-    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->precondition(x, y); };
-    LayeredResult r; const GmresResult gr = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
-    r.iterations = gr.iterations; r.residual = gr.rel_residual;
-    return r;
+    return solve_full(b, o);
 }
 
 std::vector<cplx> CurvedLayeredScatteringProblem::exterior_trace(const std::vector<cplx>& h) const {
@@ -185,7 +182,13 @@ std::vector<Multivector> CurvedLayeredScatteringProblem::region_representation(i
                                                                                const NearFieldOptions& opt) const {
     if (r <= 0 || r >= static_cast<int>(region_pos_.size()) || region_pos_[r] < 0)
         throw std::invalid_argument("CurvedLayeredScatteringProblem::region_representation: kein inneres Gebiet " + std::to_string(r));
-    if (h.size() != T_->size()) throw std::invalid_argument("CurvedLayeredScatteringProblem::region_representation: Spur aller Flaechen erwartet");
+    return region_rep(r, h, nullptr, pts, opt);
+}
+
+std::vector<Multivector> CurvedLayeredScatteringProblem::region_rep(int r, const std::vector<cplx>& h, const std::vector<cplx>* sub,
+                                                                    const std::vector<Vec3>& pts, const NearFieldOptions& opt) const {
+    if (h.size() != T_->size() || (sub && sub->size() != h.size()))
+        throw std::invalid_argument("CurvedLayeredScatteringProblem: Spur aller Flaechen erwartet");
     const std::size_t ix = static_cast<std::size_t>(region_pos_[r]);
     const QuadraticMesh& rm = *region_mesh_[ix];
     const auto& el = region_el_[ix]; const auto& inner = region_inner_[ix];
@@ -195,7 +198,7 @@ std::vector<Multivector> CurvedLayeredScatteringProblem::region_representation(i
     for (std::size_t l = 0; l < el.size(); ++l) {
         const cplx* u = inner[l] ? &Jh[24 * el[l]] : &h[24 * el[l]];
         const real sg = inner[l] ? -1.0 : 1.0;
-        for (int q = 0; q < 24; ++q) w[24 * l + q] = sg * u[q];
+        for (int q = 0; q < 24; ++q) w[24 * l + q] = sg * (sub ? u[q] - (*sub)[24 * el[l] + q] : u[q]);
     }
     const bool useH = pts.size() >= opt.hmatrix_min_points;
     auto field = [&](const std::vector<cplx>& hh, cplx kk) {
@@ -212,10 +215,27 @@ std::vector<Multivector> CurvedLayeredScatteringProblem::region_representation(i
     return F;
 }
 
-std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
-                                                                       const std::vector<Vec3>& pts, const NearFieldOptions& opt,
-                                                                       std::vector<int>* region) const {
-    if (h.size() != T_->size()) throw std::invalid_argument("CurvedLayeredScatteringProblem::near_field: Spur aller Flaechen erwartet");
+namespace {
+const int kVec[3] = {1, 2, 4}, kBiv[3] = {6, 5, 3}; const real kBs[3] = {1, -1, 1};   // wie exterior_near_field_curved
+CVec3 ccross(const CVec3& a, const CVec3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
+CVec3 cvec(const Vec3& v) { return {v.x, v.y, v.z}; }
+void gauss_legendre(int n, std::vector<real>& x, std::vector<real>& w) {   // auf [-1, 1]
+    gauss_legendre01(n, x, w);
+    for (std::size_t i = 0; i < x.size(); ++i) { x[i] = 2 * x[i] - 1; w[i] *= 2; }
+}
+void field_from_multivector(const Multivector& F, const Medium& md, CVec3& E, CVec3& H) {
+    const cplx se = std::sqrt(md.eps), sm = std::sqrt(md.mu);
+    for (int a = 0; a < 3; ++a) { E[a] = F.c[kVec[a]] / se; H[a] = F.c[kBiv[a]] * kBs[a] / sm; }
+}
+}  // namespace
+
+std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field_source(const std::vector<cplx>& h, const std::vector<cplx>& b,
+                                                                              const IncidentField& inc, int src, const std::vector<Vec3>& pts,
+                                                                              const NearFieldOptions& opt, std::vector<int>* region) const {
+    if (h.size() != T_->size() || b.size() != T_->size())
+        throw std::invalid_argument("CurvedLayeredScatteringProblem::near_field: Spur und rechte Seite aller Flaechen erwartet");
+    if (src < 0 || src >= static_cast<int>(region_pos_.size()) || region_pos_[src] < 0)
+        throw std::invalid_argument("CurvedLayeredScatteringProblem::near_field: ungueltiges Quellgebiet");
     const std::vector<int> reg = locate(pts);
     std::vector<NearFieldPoint> out(pts.size());
     // zu nah an irgendeiner Flaeche (wie exterior_near_field_curved je Flaeche)
@@ -226,36 +246,44 @@ std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std
         const std::vector<real> dist = distance_to_surface(s.flat, pts, close);
         for (std::size_t i = 0; i < pts.size(); ++i) if (dist[i] < close) out[i].too_close = true;
     }
-    const real p2 = inc.reference_E2(), C0 = inc.reference_C();
     for (int r = 0; r < static_cast<int>(g_.region_medium.size()); ++r) {
         std::vector<std::size_t> idx;
         for (std::size_t i = 0; i < pts.size(); ++i) if (reg[i] == r) idx.push_back(i);
         if (idx.empty()) continue;
         std::vector<Vec3> x(idx.size()); for (std::size_t j = 0; j < idx.size(); ++j) x[j] = pts[idx[j]];
-        if (r == 0) {
-            const auto f = exterior_near_field_curved(exterior_mesh(), exterior_trace(h), be, exterior_medium(), omega_, inc, x, opt);
-            for (std::size_t j = 0; j < idx.size(); ++j) {
-                NearFieldPoint& o = out[idx[j]];
-                o.E = f[j].E; o.H = f[j].H; o.enhancement = f[j].enhancement; o.chirality = f[j].chirality;
-            }
+        if (r == 0) {                                                    // Aussenraum: wie exterior_near_field_curved
+            const std::vector<cplx> he = exterior_trace(h);
+            const auto f = src == 0 ? exterior_near_field_curved(exterior_mesh(), he, exterior_trace(b), exterior_medium(), omega_, inc, x, opt)
+                                    : exterior_near_field_curved(exterior_mesh(), he, std::vector<cplx>(he.size()), exterior_medium(), omega_,
+                                                                 ZeroField(), x, opt);
+            for (std::size_t j = 0; j < idx.size(); ++j) { out[idx[j]].E = f[j].E; out[idx[j]].H = f[j].H; }
             continue;
         }
-        const auto F = region_representation(r, h, x, opt);
-        const Medium& md = g_.region_medium[r];
-        const cplx se = std::sqrt(md.eps), sm = std::sqrt(md.mu);
-        const int VEC[3] = {1, 2, 4}, BIV[3] = {6, 5, 3}; const real BS[3] = {1, -1, 1};   // wie exterior_near_field_curved
+        const auto F = region_rep(r, h, r == src ? &b : nullptr, x, opt);
         for (std::size_t j = 0; j < idx.size(); ++j) {
             NearFieldPoint& o = out[idx[j]];
-            real e2 = 0; cplx eh = 0;
-            for (int a = 0; a < 3; ++a) {
-                o.E[a] = F[j].c[VEC[a]] / se; o.H[a] = F[j].c[BIV[a]] * BS[a] / sm;
-                e2 += std::norm(o.E[a]); eh += std::conj(o.E[a]) * o.H[a];
-            }
-            o.enhancement = e2 / p2; o.chirality = std::imag(eh) / C0;
+            field_from_multivector(F[j], g_.region_medium[r], o.E, o.H);
+            if (r == src) { CVec3 Ei, Hi; inc.eval(x[j], Ei, Hi); for (int a = 0; a < 3; ++a) { o.E[a] += Ei[a]; o.H[a] += Hi[a]; } }
         }
+    }
+    const real p2 = inc.reference_E2(), C0 = inc.reference_C();
+    for (NearFieldPoint& o : out) {
+        real e2 = 0; cplx eh = 0;
+        for (int a = 0; a < 3; ++a) { e2 += std::norm(o.E[a]); eh += std::conj(o.E[a]) * o.H[a]; }
+        o.enhancement = e2 / p2; o.chirality = std::imag(eh) / C0;
     }
     if (region) *region = reg;
     return out;
+}
+
+std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                                                       const std::vector<Vec3>& pts, const NearFieldOptions& opt,
+                                                                       std::vector<int>* region) const {
+    if (be.size() != 24 * ext_el_.size())
+        throw std::invalid_argument("CurvedLayeredScatteringProblem::near_field: Spur der Anregung auf exterior_mesh() erwartet");
+    std::vector<cplx> b(T_->size(), cplx(0));
+    for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * ext_el_[l] + q] = be[24 * l + q];
+    return near_field_source(h, b, inc, 0, pts, opt, region);
 }
 
 std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std::vector<cplx>& h, const Vec3& d0, const CVec3& p,
@@ -265,6 +293,106 @@ std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std
     const Medium& ext = exterior_medium();
     const std::vector<cplx> be = project_plane_wave_curved(exterior_mesh(), plane_wave_incidence(ext, omega_, d, p).k, ext.eps, d, p);
     return near_field(h, be, PlaneWaveField(ext, omega_, d, p), pts, opt, region);
+}
+
+std::vector<cplx> CurvedLayeredScatteringProblem::dipole_rhs(const Vec3& r0, const CVec3& p, const CVec3& md, int* region) const {
+    const int r = locate({r0})[0];
+    const Medium& m = g_.region_medium[r];
+    if (std::abs(m.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem: Dipol in einem chiralen Gebiet nicht unterstuetzt");
+    const std::size_t ix = static_cast<std::size_t>(region_pos_[r]);
+    const auto bl = project_point_source_curved(*region_mesh_[ix], DipoleField(m, omega_, r0, p, md), m, r0);
+    std::vector<cplx> b(T_->size(), cplx(0));
+    const auto& el = region_el_[ix];
+    for (std::size_t l = 0; l < el.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * el[l] + q] = bl[24 * l + q];
+    if (region) *region = r;
+    return b;
+}
+
+LayeredResult CurvedLayeredScatteringProblem::solve_dipole(const Vec3& r0, const CVec3& p, const CVec3& md, const SolveOptions& o) const {
+    return solve_full(dipole_rhs(r0, p, md), o);
+}
+
+std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p,
+                                                                              const CVec3& md, const std::vector<Vec3>& pts,
+                                                                              const NearFieldOptions& opt, std::vector<int>* region) const {
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    return near_field_source(h, b, DipoleField(g_.region_medium[src], omega_, r0, p, md), src, pts, opt, region);
+}
+
+DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+    const Medium& ext = exterior_medium();
+    if (std::abs(ext.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem::dipole_rates: chirales Aussenmedium nicht unterstuetzt");
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    const Medium& m = g_.region_medium[src];
+    DipoleRates R;
+    const std::size_t ix = static_cast<std::size_t>(region_pos_[src]);
+    const QuadraticMesh& rm = *region_mesh_[ix];
+    real hm = 0; for (real x : rm.flat.hmax) hm += x; hm /= std::max<std::size_t>(1, rm.flat.hmax.size());
+    R.distance = distance_to_surface(rm.flat, {r0}, 10 * hm)[0];
+    R.too_close = R.distance < 0.02 * hm;
+    // Gesamtrate aus dem Streufeld am Dipolort (Darstellung des Quellgebiets aus Spur minus Dipolspur)
+    const Multivector Fs = region_rep(src, h, &b, {r0}, NearFieldOptions{})[0];
+    CVec3 Es, Hs; field_from_multivector(Fs, m, Es, Hs);
+    const real p2 = std::norm(p[0]) + std::norm(p[1]) + std::norm(p[2]), m2 = std::norm(md[0]) + std::norm(md[1]) + std::norm(md[2]);
+    const cplx pe = std::conj(p[0]) * Es[0] + std::conj(p[1]) * Es[1] + std::conj(p[2]) * Es[2];
+    const cplx mh = std::conj(md[0]) * Hs[0] + std::conj(md[1]) * Hs[1] + std::conj(md[2]) * Hs[2];
+    const real k3 = std::real(m.k(omega_) * m.k(omega_) * m.k(omega_));
+    const real den = k3 * p2 / (6 * pi * std::real(m.eps)) + k3 * m2 / (6 * pi * std::real(m.mu));
+    R.total = 1 + (std::imag(pe) + std::imag(mh)) / den;
+    // Strahlende Rate: Fernfeld im Aussenraum (Dipol im Aussenraum: Dipol + Streufeld)
+    const cplx ka = ext.k(omega_), sea = std::sqrt(ext.eps);
+    std::vector<cplx> he = exterior_trace(h);
+    if (src == 0) { const std::vector<cplx> be = exterior_trace(b); for (std::size_t i = 0; i < he.size(); ++i) he[i] -= be[i]; }
+    std::vector<real> ct, wt; gauss_legendre(ntheta, ct, wt);
+    const int nphi = 2 * ntheta;
+    real P = 0, Pp = 0, Pm = 0, P0p = 0, P0m = 0;
+    const int sp = helicity_projector_sign(+1);
+    const Multivector Pplus = Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * sp));
+    const Multivector Pminus = Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, -0.5 * sp));
+    auto split = [&](const CVec3& E, const Vec3& xh, real& a, real& b2) {  // Helizitaetsanteile des transversalen Feldes E
+        const CVec3 xc = cvec(xh), xe = ccross(xc, E);
+        const Multivector F = Multivector::vector(E) + Multivector::blade(7) * Multivector::vector(xe);
+        const Multivector A = Pplus * F, B = Pminus * F; a = 0; b2 = 0;
+        for (int c = 0; c < 8; ++c) { a += std::norm(A.c[c]); b2 += std::norm(B.c[c]); }
+    };
+    const QuadraticMesh& me = exterior_mesh();
+    const cplx km = m.k(omega_);
+    CBEM_OMP(omp parallel for schedule(dynamic) reduction(+ : P, Pp, Pm, P0p, P0m))
+    for (int i = 0; i < ntheta; ++i) {
+        const real st = std::sqrt(std::max(0.0, 1 - ct[i] * ct[i]));
+        for (int j = 0; j < nphi; ++j) {
+            const real ph = 2 * pi * (j + 0.5) / nphi, w = wt[i] * 2 * pi / nphi;
+            const Vec3 xh(st * std::cos(ph), st * std::sin(ph), ct[i]); const CVec3 xc = cvec(xh);
+            const Multivector Ff = far_field_curved(me, he, ka, xh);
+            CVec3 Et;
+            for (int c = 0; c < 3; ++c) Et[c] = Ff.c[kVec[c]] / sea;
+            // Fernfeld des freien Dipols (Muster im Quellmedium, fuer g_lum frei und fuer den Dipol im Aussenraum)
+            const CVec3 e0 = ccross(ccross(xc, p), xc), em = ccross(xc, md);
+            const cplx ex = std::exp(-cplx(0, 1) * km * dot(xh, r0));
+            const cplx ph0 = km * km / (4 * pi * m.eps) * ex, phm = -omega_ * km / (4 * pi) * ex;
+            CVec3 E0; for (int c = 0; c < 3; ++c) E0[c] = ph0 * e0[c] + phm * em[c];
+            if (src == 0) for (int c = 0; c < 3; ++c) Et[c] += E0[c];
+            real a = 0; for (int c = 0; c < 3; ++c) a += std::norm(Et[c]);
+            P += w * a;
+            real hp, hm2, hp0, hm0; split(Et, xh, hp, hm2); split(E0, xh, hp0, hm0);
+            Pp += w * hp; Pm += w * hm2; P0p += w * hp0; P0m += w * hm0;
+        }
+    }
+    const real P0 = omega_ * k3 * (p2 / std::real(m.eps) + m2 / std::real(m.mu)) / (12 * pi);
+    R.radiative = 0.5 * std::real(sea) * P / P0;
+    R.nonradiative = R.total - R.radiative;
+    R.rad_plus = R.radiative * Pp / (Pp + Pm); R.rad_minus = R.radiative * Pm / (Pp + Pm);
+    R.glum = 2 * (Pp - Pm) / (Pp + Pm); R.glum_free = 2 * (P0p - P0m) / (P0p + P0m);
+    return R;
+}
+
+LayeredResult CurvedLayeredScatteringProblem::solve_full(const std::vector<cplx>& b, const SolveOptions& o) const {
+    if (b.size() != T_->size()) throw std::invalid_argument("CurvedLayeredScatteringProblem::solve_full: rechte Seite aller Flaechen erwartet");
+    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->apply(x, y); };
+    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->precondition(x, y); };
+    LayeredResult r; const GmresResult gr = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
+    r.iterations = gr.iterations; r.residual = gr.rel_residual;
+    return r;
 }
 
 double CurvedLayeredScatteringProblem::hmatrix_bytes() const { double b = 0; for (auto& h : hms_) b += h->stats().bytes(); return b; }

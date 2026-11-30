@@ -144,6 +144,11 @@ Tangentialdreieck, Gauss 5 x 5 an den Blaettern (outer_rule = correction_rule = 
               if (sub < 1) throw py::value_error("sub >= 1");
               return to_numpy(nogil([&] { return project_incident_curved(q, inc, md, sub); }));
           }, "mesh"_a, "incident"_a, "medium"_a, "sub"_a = 2, "Spur eines einfallenden Feldes in der psi-Basis (24 N)");
+    m.def("project_point_source_curved", [](const QuadraticMesh& q, const IncidentField& inc, const Medium& md, const Vec3& r0, int max_sub) {
+              if (max_sub < 2) throw py::value_error("max_sub >= 2");
+              return to_numpy(nogil([&] { return project_point_source_curved(q, inc, md, r0, max_sub); }));
+          }, "mesh"_a, "incident"_a, "medium"_a, "r0"_a, "max_sub"_a = 24,
+          "Spur einer Punktquelle (Dipol) am Ort r0, nahe Elemente adaptiv unterteilt (v0.67)");
     m.def("scattered_field_curved", [](const QuadraticMesh& q, const CArr& hs, cplx k, const RArr& pts) {
               auto h = to_trace24(hs, q.size(), "h_scat");
               auto x = to_points(pts);
@@ -376,6 +381,28 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
                  return multivectors_to_numpy(nogil([&] { return P.region_representation(region, hv, x, o); }));
              }, "region"_a, "h"_a, "points"_a, "options"_a = curved_near_field_options(),
              "Cauchy-Darstellung des inneren Gebiets (M x 8 Multivektorkoeffizienten); ausserhalb des Gebiets null (Pruefung)")
+        // Dipole in beliebigen Gebieten (v0.67)
+        .def("dipole_rhs", [](const CurvedLayeredScatteringProblem& P, const Vec3& r0, const CVec3& p, const CVec3& md) {
+                 int reg = 0;
+                 auto b = nogil([&] { return P.dipole_rhs(r0, p, md, &reg); });
+                 return py::make_tuple(to_numpy(b), reg);
+             }, "r0"_a, "p"_a, "md"_a = CVec3{}, "rechte Seite aller Flaechen (24 N) und Quellgebiet")
+        .def("solve_dipole", &CurvedLayeredScatteringProblem::solve_dipole, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>(), "Dipol in einem beliebigen achiralen Gebiet (Schicht, Kern, Aussenraum; v0.67)")
+        .def("dipole_rates", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.dipole_rates(hv, r0, p, md, ntheta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 40,
+             "Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets (strahlend: Fernfeld im Aussenraum)")
+        .def("dipole_near_field", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                     const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.dipole_near_field(hv, r0, p, md, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
         .def("locate", [](const CurvedLayeredScatteringProblem& P, const RArr& pts) {
                  auto x = to_points(pts);
                  const auto reg = nogil([&] { return P.locate(x); });

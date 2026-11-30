@@ -3,7 +3,8 @@
 // Aden-Kerker (tools/mie_coated.py), optisches Theorem, chirale Schale gegen tools/mie_chiral_layered.py und
 // Spiegelsymmetrie, Nahquadratur ueber eine duenne Schicht und im Nahfeld gegen eine verschaerfte Referenz (v0.63), Nahfeld
 // und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65), Felder in
-// Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66).
+// Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66), Dipole in Schichten,
+// im Kern und aussen: gegen tools/mie_dipole.py, neutrale Schale, verlustfreie Kugel, Reziprozitaet (v0.67).
 #include <cmath>
 #include <cstdio>
 
@@ -267,6 +268,78 @@ int main() {
               CurvedLayeredScatteringProblem(g, om).region_representation(0, std::vector<cplx>(24 * 80), {Vec3(0, 0, 0)}); }
         catch (const std::invalid_argument&) { thrown = true; }
         CHECK(thrown, "region_representation des Aussenraums angenommen");
+    }
+    // 8. Dipole in beliebigen Gebieten (v0.67), Wasser, omega a = 0,5, Dipol bei r = 1,3 vor einer Goldkugel (Radius 1); Mie:
+    //    tools/mie_dipole.py rates(0.5, [1.0], [-11+1.2j], 1.7689, 1.3, ...). Konvergenz bis 1280 Elemente (docs/results_curved.md):
+    //    tangential gesamt +21 / +3,9 / +1,1 % bei 320 / 720 / 1280, etwa O(h^4) (Abstand 0,3 ~ h bei 320 Elementen)
+    {
+        const Medium water{1.7689, 1.0, 0.0}, eps4{4.0};
+        const CVec3 pz{0.0, 0.0, 1.0};
+        const Vec3 r0(0, 0, 1.3);
+        const real ref[2][2] = {{18.211229459304686, 13.739638297909925}, {1.3759576049583395, 0.22199680651904463}};
+        double wt[2] = {0, 0}, out6[2] = {0, 0};
+        int idx = 0;
+        for (int n : {4, 6}) {                                           // (a) Dipol aussen
+            CurvedLayeredGeometry g(water); add_body(g, quadratic_icosphere(n), gold);
+            CurvedLayeredScatteringProblem P(g, om);
+            for (int o = 0; o < 2; ++o) {
+                const CVec3& p = o ? px : pz;
+                const auto r = P.solve_dipole(r0, p, CVec3{}, so); const DipoleRates R = P.dipole_rates(r.h, r0, p);
+                const double et = R.total / ref[o][0] - 1, er = R.radiative / ref[o][1] - 1;
+                if (o == 1) wt[idx] = std::abs(et);
+                if (n == 6) {
+                    out6[o] = R.total;
+                    std::printf("  Dipol aussen (%s), 720 Elemente: gesamt %+.3f %%, strahlend %+.4f %% gegen Mie\n", o ? "tangential" : "radial", 100 * et, 100 * er);
+                    CHECK(std::abs(et) < (o ? 0.06 : 0.01) && std::abs(er) < 1e-3, "Dipol aussen weicht von Mie ab: %.2e / %.2e", et, er);
+                    CHECK(!R.too_close && std::abs(R.distance - 0.3) < 0.01, "Abstand des Dipols %.3f", R.distance);
+                }
+            }
+            ++idx;
+        }
+        CHECK(wt[0] / wt[1] > 3.0, "Dipol aussen konvergiert nicht: %.2e -> %.2e", wt[0], wt[1]);
+        {                                                                // (b) neutrale Schale: Dipol in einer Wasserschicht bis 1,4
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(6, 1.4), quadratic_icosphere(6)}, {water, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            for (int o = 0; o < 2; ++o) {
+                const CVec3& p = o ? px : pz;
+                int reg = -1; P.dipole_rhs(r0, p, CVec3{}, &reg);
+                const auto r = P.solve_dipole(r0, p, CVec3{}, so); const DipoleRates R = P.dipole_rates(r.h, r0, p);
+                const double et = R.total / ref[o][0] - 1, er = R.radiative / ref[o][1] - 1, eo = R.total / out6[o] - 1;
+                std::printf("  Dipol in neutraler Schale (%s), 2 x 720: gesamt %+.3f %%, strahlend %+.3f %% gegen Mie, gegen aussen %+.2f %%\n",
+                            o ? "tangential" : "radial", 100 * et, 100 * er, 100 * eo);
+                CHECK(reg == 1, "Dipol nicht in der Schale: Gebiet %d", reg);
+                CHECK(std::abs(et) < (o ? 0.06 : 0.01) && std::abs(er) < 0.015, "Dipol in neutraler Schale weicht von Mie ab: %.2e / %.2e", et, er);
+                CHECK(std::abs(eo) < 0.01, "Dipol in neutraler Schale weicht vom Dipol aussen ab: %.2e", eo);
+            }
+        }
+        {                                                                // (c) verlustfrei: Kern eps 4, Glasschale bis 1,2; (d) Reziprozitaet
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(6, 1.2), quadratic_icosphere(6)}, {glass, eps4});
+            CurvedLayeredScatteringProblem P(g, om);
+            double ws = 0, wc = 0;
+            for (const Vec3& x : {Vec3(0, 0, 1.1), Vec3(0.3, 0, 0.4)})
+                for (int o = 0; o < 2; ++o) {
+                    const CVec3& p = o ? px : pz;
+                    const auto r = P.solve_dipole(x, p, CVec3{}, so); const DipoleRates R = P.dipole_rates(r.h, x, p);
+                    (norm(x) > 1 ? ws : wc) = std::max(norm(x) > 1 ? ws : wc, std::abs(R.nonradiative / R.total));
+                }
+            std::printf("  verlustfreie Kugel, 2 x 720: nicht strahlend / gesamt, Dipol in der Schale %.1e, im Kern %.1e\n", ws, wc);
+            CHECK(ws < 2e-2 && wc < 5e-4, "verlustfreie Kugel absorbiert: Schale %.1e, Kern %.1e", ws, wc);
+            const Vec3 x1(0.1, 0.2, 1.1), x2(0.5, -0.9, 1.4), x3(0.2, 0.1, -0.5);
+            const CVec3 p1{0.3, cplx(0, 1), 0.5}, p2{1.0, 0.2, cplx(-0.4, 0.3)}, p3{0.0, 1.0, 0.7};
+            auto E_at = [&](const Vec3& xs, const CVec3& ps, const Vec3& xe) {
+                const auto r = P.solve_dipole(xs, ps, CVec3{}, so); return P.dipole_near_field(r.h, xs, ps, CVec3{}, {xe})[0].E; };
+            auto dotp = [](const CVec3& a, const CVec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+            const cplx a12 = dotp(p2, E_at(x1, p1, x2)), a21 = dotp(p1, E_at(x2, p2, x1));
+            const cplx a13 = dotp(p3, E_at(x1, p1, x3)), a31 = dotp(p1, E_at(x3, p3, x1));
+            const double e12 = std::abs(a12 - a21) / std::abs(a12), e13 = std::abs(a13 - a31) / std::abs(a13);
+            std::printf("  Reziprozitaet p2.E1(x2) = p1.E2(x1): Schale-aussen %.1e, Schale-Kern %.1e\n", e12, e13);
+            CHECK(e12 < 3e-2 && e13 < 5e-3, "Reziprozitaet verletzt: %.1e / %.1e", e12, e13);
+        }
+        bool thrown = false;
+        try { CurvedLayeredGeometry g(water); add_coated_body(g, quadratic_icosphere(2), gold, {Coating{0.2, Medium{2.25, 1.0, 0.1}}});
+              CurvedLayeredScatteringProblem(g, om).dipole_rhs(Vec3(0, 0, 1.1), pz); }
+        catch (const std::invalid_argument&) { thrown = true; }
+        CHECK(thrown, "Dipol in chiraler Schicht angenommen");
     }
     REPORT();
 }
