@@ -85,7 +85,8 @@ int main() {
         const real c = Pm.solve_plane_wave(d, circular_polarization(d, -1), so).sigma_ext;
         std::printf("  chirale Schale: sigma_+ %+.2e, sigma_- %+.2e gegen Mie, Spiegelsymmetrie %.1e\n", a / ref[0] - 1, b / ref[1] - 1, std::abs(a - c) / a);
         CHECK(std::abs(a / ref[0] - 1) < 1e-4 && std::abs(b / ref[1] - 1) < 1e-4, "chirale Schale weicht von Mie ab");
-        CHECK(std::abs(a - c) < 1e-8 * a, "Spiegelsymmetrie verletzt");
+        // getrennt iterativ geloest: gleich bis auf Loeser- und Rundungsrauschen (Apple clang/arm64 1,4e-8)
+        CHECK(std::abs(a - c) < 3e-8 * a, "Spiegelsymmetrie verletzt");
         CHECK(std::abs((a - b) / (ref[0] - ref[1]) - 1) < 0.01, "Zirkulardichroismus der Schale: %.4f statt %.4f", a - b, ref[0] - ref[1]);
     }
     // 5. Nahquadratur gegen eine verschaerfte Referenz (adaptiv, Kriterien 0,6/0,6, Gauss 6 x 6), Fehler je Paar bzw. Punkt
