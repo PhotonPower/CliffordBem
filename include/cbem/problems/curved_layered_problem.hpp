@@ -29,6 +29,14 @@ struct CurvedLayeredGeometry {
     std::vector<QuadraticMesh> surfaces;        // geschlossene, nach aussen orientierte Flaechen
     std::vector<int> inside, outside;           // Gebiet innen / aussen je Flaeche
     std::vector<Medium> region_medium;          // Medium je Gebiet; Gebiet 0 = Aussenraum
+    // duenne Schichten je Flaeche (v0.73, Naeherung erster Ordnung, curved_thin_layer_blocks): von innen nach aussen, Anteil
+    // innerhalb der Flaeche (0: Flaeche = Kernoberflaeche, Schicht waechst nach aussen); leer = keine
+    std::vector<std::vector<Coating>> thin;
+    std::vector<real> thin_inner_fraction;
+    void add_thin_coating(int surface, const std::vector<Coating>& coatings, real inner_fraction = 0.0) {
+        thin.resize(surfaces.size()); thin_inner_fraction.resize(surfaces.size(), 0.0);
+        thin.at(static_cast<std::size_t>(surface)) = coatings; thin_inner_fraction[static_cast<std::size_t>(surface)] = inner_fraction;
+    }
     explicit CurvedLayeredGeometry(Medium exterior = {}) : region_medium{exterior} {}
     int add_region(const Medium& m) { region_medium.push_back(m); return static_cast<int>(region_medium.size()) - 1; }
     int add_surface(const QuadraticMesh& m, int in, int out) {
@@ -44,6 +52,31 @@ std::vector<int> add_layered_body(CurvedLayeredGeometry& g, const std::vector<Qu
                                   const std::vector<Medium>& media, int parent = 0);
 std::vector<int> add_coated_body(CurvedLayeredGeometry& g, const QuadraticMesh& surface, const Medium& core,
                                  const std::vector<Coating>& coatings, bool outward = true, int parent = 0);
+
+// Koerper mit duenner Schicht (v0.73): eine Flaeche, Kern und Schichten in der Naeherung erster Ordnung (add_body +
+// add_thin_coating); gibt das Gebiet des Kerns zurueck
+int add_thin_coated_body(CurvedLayeredGeometry& g, const QuadraticMesh& surface, const Medium& core, const std::vector<Coating>& coatings,
+                         real inner_fraction = 0.0, int parent = 0);
+
+// Duenne Schichten in erster Ordnung auf gekruemmten Elementen (v0.73): Galerkin-Projektion der Sprungbedingungen wie die
+// Sprungform der ebenen Elemente (thin_layer_problem.hpp, Jump1),
+//   [E_t] = a_E grad_G D_n - i omega b_H n x H_t,   [H_t] = a_H grad_G B_n + i omega b_E n x E_t,
+//   [D_n] = -b_E div_G E_t,   [B_n] = -b_H div_G H_t,   a_E = sum d (1/eps_c - 1/eps_X), b_E = sum d (eps_c - eps_X) (ebenso H),
+// mit dem verdraengten Medium X (innen: Anteil f, aussen 1 - f). Innenspur = J h - Sprung (in Medium 1 skaliert). Anders als
+// bei stueckweise konstanten Dichten haben die linearen Dichten im Element einen Flaechengradienten: grad_G und div_G werden je
+// Element exakt aus der quadratischen Geometrie gebildet (Metrik, Ableitung der Normalen), Spruenge der Dichten zwischen
+// Elementen bleiben unberuecksichtigt (gebrochene Ableitung, fuer glatte Spuren O(h)). Ergebnis: L_G je Element (24 x 24,
+// lokal), J_eff = J_G + L_G. Achirale Medien; gueltig fuer d << Kruemmungsradius, d |k| << 1. Addiert L_G zu JG der Elemente
+// elems (globale Indizes in m).
+// Kopplung zwischen Elementen: Zeilen von Element row, Spalten von Element col (24 x 24, zeilenweise)
+struct CurvedCoupling { std::size_t row = 0, col = 0; std::vector<cplx> B; };
+// coup != nullptr: konsistente Flaechenableitungen ueber die Kanten (partielle Integration im Element mit dem Kantenmittel
+// der Nachbarspuren, ∫ psi_a grad f = gebrochen + ∮ psi_a (f_mittel - f_eigen) nu, ebenso div); ohne: nur gebrochene
+// Ableitung (Fehler O(h^2) der Schichtwirkung, bei verdraengtem Metall stark verstaerkt). Elemente der Liste muessen eine
+// geschlossene, konforme Flaeche bilden.
+void curved_thin_layer_blocks(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const std::vector<std::size_t>& elems,
+                              const Medium& inner, const Medium& outer, const std::vector<Coating>& coatings, real inner_fraction,
+                              real omega, std::vector<std::vector<cplx>>& JG, std::vector<CurvedCoupling>* coup = nullptr);
 
 // Nahquadratur fuer geschichtete Koerper: Randabstand und Abstaende zur gekruemmten Flaeche (v0.62); seit v0.63 aeusseres
 // Kriterium 3 statt 1,5 (das Innenintegral ist ueber einer Schicht tangential sehr glatt) und die Korrektur in Polarkoordinaten
@@ -64,7 +97,8 @@ public:
         std::vector<char> is_inner;              // 1: Gebiet liegt innen an dieser Flaeche (Spur J_G h, sigma = +1)
     };
     // JG, P: je Element 24 x 24 (curved_transmission_blocks)
-    CurvedLayeredTransmissionOperator(std::vector<Region> regions, std::vector<std::vector<cplx>> JG, std::vector<std::vector<cplx>> P);
+    CurvedLayeredTransmissionOperator(std::vector<Region> regions, std::vector<std::vector<cplx>> JG, std::vector<std::vector<cplx>> P,
+                                      std::vector<CurvedCoupling> coupling = {});
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     void precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const;   // 2 (1 + J_G)^{-1} je Element
     void apply_J(const std::vector<cplx>& x, std::vector<cplx>& y) const;
@@ -72,6 +106,7 @@ public:
 private:
     std::vector<Region> R_;
     std::vector<std::vector<cplx>> JG_, P_;
+    std::vector<CurvedCoupling> C_;                // Kopplung benachbarter Elemente in J_eff (duenne Schichten, v0.73)
 };
 
 class CurvedLayeredScatteringProblem {

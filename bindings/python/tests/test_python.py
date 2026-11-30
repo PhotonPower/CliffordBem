@@ -741,6 +741,15 @@ def test_curved_layered():
     Pi = Pu.radiated_momentum(hu, (0, 0, 1.3), pc)
     assert np.allclose(Pi, cb.free_dipole_recoil(host, 0.5, pc), rtol=1e-5, atol=0)
     assert np.allclose(Pu.emitter_force(hu, (0, 0, 1.3), pc), -Pi, rtol=1e-3, atol=0)
+    # duenne Schicht erster Ordnung (v0.73): ohne Schicht wie add_body, mit Schicht eine Wirkung in Richtung Aden-Kerker
+    gt = cb.CurvedLayeredGeometry()
+    assert gt.add_thin_coated_body(q2, gold, [cb.Coating(0.01, glass)]) == 1 and len(gt.thin[0]) == 1
+    st = cb.CurvedLayeredScatteringProblem(gt, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    g0 = cb.CurvedLayeredGeometry()
+    g0.add_body(q2, gold)
+    s0 = cb.CurvedLayeredScatteringProblem(g0, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    assert 0.5 * 0.09 < st - s0 < 1.5 * 0.09, (st, s0)                    # Aden-Kerker: Wirkung 0,0900 (grobes Netz)
+    assert raises(IndexError, gt.add_thin_coating, 5, [cb.Coating(0.01, glass)])
 
 
 def test_type_stubs():

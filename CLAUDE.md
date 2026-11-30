@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.72** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.73** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -13,7 +13,7 @@ externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Proj
 | unstetig linear / quadratisch gekrümmt | `CurvedScatteringProblem` | v0.47 | Glas −0,012 %, Gold −0,007 %, etwa O(h⁴) |
 
 Die Herleitung, Messungen und Begründungen der gekrümmten Elemente stehen in `docs/results_curved.md` (Stufen 1, 2a, 1b,
-2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
+2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium, dünne Schichten erster Ordnung) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
 
 ## Bauen und testen
 
@@ -145,6 +145,9 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 - `Medium` ist in `operators/transmission_operator.hpp` definiert, `signed_volume(TriangleMesh)` in `geometry/gmsh_io.hpp`.
 - Die analytische Nahquadratur der ebenen Elemente hat selbst einen Fehlerboden (3,5·10⁻⁶ mit verschärfter Außenregel,
   1,7·10⁻⁵ in der Voreinstellung) – als Referenz für Tests verschärfen (`EntryParams::adapt_ratio = 0.1`).
+- Flächenableitungen unstetiger (linearer) Dichten nie nur elementweise bilden: Die gebrochene Ableitung kennt die Sprünge
+  zwischen Elementen nicht, konvergiert nur mit O(h²) und kann bei großen Kontrasten ganz versagen (dünne Schicht, die Gold
+  verdrängt: +95 % statt −0,4 %). Kantenterme mit dem Mittel der Nachbarspuren (v0.73, `curved_thin_layer_blocks`).
 - Sauter-Schwab stagniert bei gestreckten Elementen (Seitenverhältnis > 1,6) bei etwa 3·10⁻⁵; dort halbanalytisch.
 - ACA erhält Symmetrien nicht exakt (Spiegelsymmetrie chiral: 4·10⁻⁶ bei ε = 10⁻⁴); Symmetrietests mit ε = 10⁻⁶.
 - Gold und andere Metalle reagieren empfindlich (Resonanz, Absorption fern der Resonanz verstärkt Fehler etwa um
@@ -168,8 +171,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Geschichtete Körper gekrümmt seit v0.62 (lineare Elemente bringen an glatten Körpern nichts); Aufbau dünner Schichten
    v0.63 (d = 0,01: 80–160 s statt 290–430 s; äußeres Kriterium 3, polare Korrektur). Offen: das Band der Breite d um die
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
-   Felder in Schichten für ebene Elemente, Dünnschicht-Näherung/Zweitor auf gekrümmten Elementen (Dipolkraft im chiralen
-   Medium seit v0.72).
+   Felder in Schichten für ebene Elemente, chirale dünne Schichten und Zweitor auf gekrümmten Elementen (dünne Schichten
+   erster Ordnung seit v0.73).
 4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
 5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
    Spitzen im C++-Kern, Substrate, parallele Tests auf Mehrkernrechnern, Stabilität der Dünnschicht-Näherung für d ≳ h.

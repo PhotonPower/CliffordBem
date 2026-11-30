@@ -1872,6 +1872,14 @@ class CurvedLayeredGeometry:
         """
         Flaeche zwischen zwei Gebieten
         """
+    def add_thin_coated_body(self, surface: QuadraticMesh, core: Medium, coatings: collections.abc.Sequence[Coating], inner_fraction: typing.SupportsFloat | typing.SupportsIndex = 0.0, parent: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        """
+        Koerper mit duennen Schichten erster Ordnung auf einer Flaeche (v0.73); gibt das Gebiet des Kerns zurueck
+        """
+    def add_thin_coating(self, surface: typing.SupportsInt | typing.SupportsIndex, coatings: collections.abc.Sequence[Coating], inner_fraction: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
+        """
+        duenne Schichten auf einer Flaeche in der Naeherung erster Ordnung (v0.73; von innen nach aussen)
+        """
     @property
     def elements(self) -> int:
         ...
@@ -1886,6 +1894,9 @@ class CurvedLayeredGeometry:
         ...
     @property
     def surfaces(self) -> list[QuadraticMesh]:
+        ...
+    @property
+    def thin(self) -> list[list[Coating]]:
         ...
 class CurvedLayeredTransmissionOperator:
     def __len__(self) -> int:

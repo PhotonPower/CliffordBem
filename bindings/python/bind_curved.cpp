@@ -294,6 +294,16 @@ Gebiet 0 ist der Aussenraum.
                                    int parent) { return nogil([&] { return add_coated_body(g, s, core, c, outward, parent); }); },
              "surface"_a, "core"_a, "coatings"_a, "outward"_a = true, "parent"_a = 0,
              "beschichteter Koerper, Schichten von innen nach aussen (Parallelflaechen, offset_surface)")
+        .def("add_thin_coating", [](CurvedLayeredGeometry& g, int s, const std::vector<Coating>& c, real f) {
+                 if (s < 0 || s >= static_cast<int>(g.surfaces.size())) throw py::index_error("Flaeche existiert nicht");
+                 g.add_thin_coating(s, c, f);
+             }, "surface"_a, "coatings"_a, "inner_fraction"_a = 0.0,
+             "duenne Schichten auf einer Flaeche in der Naeherung erster Ordnung (v0.73; von innen nach aussen)")
+        .def("add_thin_coated_body", [](CurvedLayeredGeometry& g, const QuadraticMesh& s, const Medium& core, const std::vector<Coating>& c, real f,
+                                        int parent) { return add_thin_coated_body(g, s, core, c, f, parent); },
+             "surface"_a, "core"_a, "coatings"_a, "inner_fraction"_a = 0.0, "parent"_a = 0,
+             "Koerper mit duennen Schichten erster Ordnung auf einer Flaeche (v0.73); gibt das Gebiet des Kerns zurueck")
+        .def_property_readonly("thin", [](const CurvedLayeredGeometry& g) { return g.thin; })
         // Vektorfelder als Kopien (Referenzen in die Vektoren wuerden nach add_surface ungueltig)
         .def_property_readonly("surfaces", [](const CurvedLayeredGeometry& g) { return g.surfaces; })
         .def_property_readonly("inside", [](const CurvedLayeredGeometry& g) { return g.inside; })

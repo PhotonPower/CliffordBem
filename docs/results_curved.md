@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72), dünne Schichten erster Ordnung (v0.73)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1399,3 +1399,55 @@ schwingender Dipol einen Rückstoß, weil Σ_s s k_s³ ≠ 0: Er strahlt die bei
 `test_curved_layered` und die Python-Prüfung (unsichtbare Kugel im chiralen Wasser mit zirkularem Dipol: numerisches Π
 gleich `free_dipole_recoil`, F_em + Π = 0; Glaskugel: Impulsbilanz mit dem Minkowski-Tensor) sind geschrieben, aber noch
 nicht gelaufen.
+
+## Dünne Schichten erster Ordnung auf gekrümmten Elementen (v0.73)
+
+**Modell** wie die Sprungform der ebenen Elemente (`thin_layer_problem.hpp`, `Jump1`). Eine Schicht der Dicke d auf der
+Referenzfläche ändert die Sprünge der Felder:
+
+  [E_t] = a_E ∇_Γ D_n − iω b_H n×H_t,   [H_t] = a_H ∇_Γ B_n + iω b_E n×E_t,   [D_n] = −b_E div_Γ E_t,   [B_n] = −b_H div_Γ H_t,
+
+mit a_E = Σ d(1/ε_c − 1/ε_X), b_E = Σ d(ε_c − ε_X) (ebenso für μ) und dem verdrängten Medium X: innen der Anteil f
+(`inner_fraction`), außen 1 − f. Die Innenspur ist J h minus Sprung. Galerkin: J_eff = J_G + L_G. Damit wirkt die Schicht
+überall, wo J_G vorkommt (Lösung, Felder im Kern, Dipole, Kräfte); der Vorkonditionierer bleibt 2(1 + J_G)^{-1}.
+
+**Flächenableitungen.** Lineare Dichten haben im Element einen echten Flächengradienten. ∇_Γ und div_Γ einer Basisfunktion
+mit konstantem Koeffizienten folgen exakt aus der quadratischen Geometrie: Metrik g^{ij}, Ableitungen der Normalen,
+div_Γ(Pa ψ) = a·∇_Γψ − (n·a) ψ div_Γ n. Nur diese gebrochene Ableitung zu nehmen reicht aber nicht. Konsistent ist erst die
+partielle Integration im Element mit dem Kantenmittel der Nachbarspuren:
+
+  ∫_τ ψ_a ∇_Γ f = gebrochen + ½∮_∂τ ψ_a (f_Nachbar − f_eigen) ν,   ebenso div_Γ mit v·ν.
+
+Das koppelt jedes Element an seine drei Kantennachbarn (`CurvedCoupling`, im Transmissionsoperator zu J_G addiert).
+
+**Prüfung** (Goldkern Radius 1, Glasschicht in Vakuum, ωa = 0,5; Wirkung σ(d) − σ(0) gegen Aden-Kerker; Prüfprogramme):
+
+| | ohne Kantenterme | mit Kantentermen |
+|---|---:|---:|
+| Steigung der Wirkung bei d = 0,002, 320 / 720 / 1 280 Elemente (Mie 8,873) | 8,440 / 8,687 / 8,767 | 8,919 / 8,907 / 8,905 |
+| Wirkung bei d = 0,01, f = 1 (Schicht verdrängt Gold), 1 280 Elemente | +95 % | −0,36 % |
+
+Ohne Kantenterme konvergiert die Wirkung nur mit O(h²). Wenn die Schicht Metall verdrängt, versagt sie ganz: Dort muss der
+Schichtterm (Kontrast ≈ 13) den großen Effekt der um d verschobenen Goldfläche fast vollständig aufheben. Mit
+Kantentermen ist die Diskretisierung vernachlässigbar; der Rest bei d = 0,002 (+0,36 %) ist der Modellfehler.
+
+Modellfehler erster Ordnung (1 280 Elemente):
+
+| Fall | d = 0,05 | d = 0,02 | d = 0,01 |
+|---|---:|---:|---:|
+| Gold, f = 0 | +10,5 % | +3,8 % | +1,8 % |
+| Gold, f = 0,5 | +7,4 % | +2,6 % | +1,3 % |
+| Gold, f = 1 | −1,4 % | −1,0 % | −0,36 % |
+| ebene Elemente `Jump1`, Gold, f = 0 / f = 1 (5 120 Dreiecke) | +10,4 / −1,1 % | +3,8 / −0,36 % | +1,9 / −0,19 % |
+| Kern ε = 4, ω = 1, f = 0 / 0,5 / 1 (d = 0,04, 0,02, 0,01) | +1,2 / +0,64 / +0,22 % | +0,59 / +0,33 / +0,11 % | +0,32 / +0,19 / +0,08 % |
+
+Der Fehler fällt bei jedem f linear mit d und stimmt mit der unabhängigen ebenen Umsetzung überein. Am kleinsten ist er
+hier, wenn die Referenzfläche außen liegt (f = 1). Zum Vergleich der exakte Schichtlöser (v0.62/v0.63): Goldkern mit
+Glasschale gegen Aden-Kerker 2·10⁻⁶ bis 2,5·10⁻⁵, aber mit zwei Flächen und teurer Nahquadratur über die Schicht. Die
+Näherung kostet so viel wie der Körper ohne Schicht.
+
+API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)`, `add_thin_coated_body`,
+`curved_thin_layer_blocks`. Nur achirale Medien. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
+nicht gelaufen.
+
+**Offen:** chirale dünne Schichten (Dirac-Form wie bei ebenen Elementen), Zweitor auf gekrümmten Elementen.

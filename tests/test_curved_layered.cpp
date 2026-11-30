@@ -8,7 +8,7 @@
 // chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69), Raten
 // im chiralen Aussenraum: unsichtbare Kugel, verlustfreie Kugel, Symmetrie, Grenzfall, Reziprozitaet (v0.70), Kraefte bei
 // beliebiger Anregung: Feldauswerter, Impulsbilanz mit Emitterkraft und abgestrahltem Impuls (v0.71), auch im chiralen
-// Medium (v0.72).
+// Medium (v0.72); duenne Schichten erster Ordnung gegen Aden-Kerker (v0.73).
 #include <cmath>
 #include <cstdio>
 
@@ -494,6 +494,36 @@ int main() {
             std::printf("  Impulsbilanz im chiralen Wasser, Glaskugel (720): %.1e\n", e3);
             CHECK(e3 < 1e-2, "Impulsbilanz im chiralen Aussenraum: %.1e", e3);
         }
+    }
+    // 12. Duenne Schichten erster Ordnung (v0.73), Goldkern Radius 1 mit Glasschicht in Vakuum, omega a = 0,5, Wirkung der
+    //     Schicht sigma(d) - sigma(0) gegen Aden-Kerker (tools/mie_coated.py). Pruefprogramm (1280 Elemente): f = 0: +10,5 / +3,8 /
+    //     +1,8 % bei d = 0,05 / 0,02 / 0,01 (Modellfehler O(d), ebene Elemente Jump1 gleich); Steigung bei d = 0,002 mit 320 / 720 /
+    //     1280 Elementen 8,919 / 8,907 / 8,905 (Mie 8,873); ohne Kantenterme -4,9 / -2,1 / -1,2 % (O(h^2)). Grenzen etwa das Doppelte.
+    {
+        const real s0m = 1.8535969549257887;
+        // (a) ohne Schicht bitgleich zu add_body
+        {
+            CurvedLayeredGeometry a; add_body(a, q4, gold);
+            CurvedLayeredGeometry b; add_thin_coated_body(b, q4, gold, {});
+            const real sa = CurvedLayeredScatteringProblem(a, om).solve_plane_wave(d, px, so).sigma_ext;
+            const real sb = CurvedLayeredScatteringProblem(b, om).solve_plane_wave(d, px, so).sigma_ext;
+            CHECK(sa == sb, "leere duenne Schicht aendert das Ergebnis: %.3e", sb / sa - 1);
+        }
+        // (b) Steigung bei d = 0,002 (320 Elemente) und Wirkung bei d = 0,01, f = 0 und f = 1 (720 Elemente)
+        auto sig = [&](const QuadraticMesh& q, real th, real f) {
+            CurvedLayeredGeometry g; add_thin_coated_body(g, q, gold, {Coating{th, glass}}, f);
+            return CurvedLayeredScatteringProblem(g, om).solve_plane_wave(d, px, so).sigma_ext; };
+        const real sl = (sig(q4, 0.002, 0.0) - CurvedLayeredScatteringProblem([&] { CurvedLayeredGeometry g; add_body(g, q4, gold); return g; }(), om)
+                         .solve_plane_wave(d, px, so).sigma_ext) / 0.002;
+        const real e0 = (sig(quadratic_icosphere(6), 0.01, 0.0) - s0m) / 0.09000766825362572 - 1;
+        const real e1 = (sig(quadratic_icosphere(6, 1.01), 0.01, 1.0) - s0m) / 0.09000766825362572 - 1;
+        std::printf("  duenne Schicht (Glas auf Gold): Steigung bei d = 0,002 %.4f (Mie 8,8731), Wirkung d = 0,01: f = 0 %+.2e, f = 1 %+.2e\n", sl, e0, e1);
+        CHECK(std::abs(sl / 8.873092850039566 - 1) < 1e-2, "Steigung der Schichtwirkung %.4f", sl);
+        CHECK(std::abs(e0) < 4e-2 && std::abs(e1) < 1e-2, "Wirkung der duennen Schicht: %.2e / %.2e", e0, e1);
+        bool thrown = false;
+        try { CurvedLayeredGeometry g; add_thin_coated_body(g, q4, gold, {Coating{0.01, Medium{2.25, 1.0, 0.1}}}); CurvedLayeredScatteringProblem(g, om); }
+        catch (const std::invalid_argument&) { thrown = true; }
+        CHECK(thrown, "chirale duenne Schicht angenommen (nur achiral)");
     }
     REPORT();
 }
