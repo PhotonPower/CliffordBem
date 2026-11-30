@@ -274,4 +274,5 @@ Schur-Form; Residuum 10⁻¹³ bei n = 80). `use_gcrodr(k, m)` in `ScatteringPro
 `chiral_dipole_field` liefert das Feld eines elektrischen und magnetischen Dipols im Pasteur-Medium, `free_dipole_im` die
 Strahlungsrückwirkung des freien Dipols (Leistung je Helizität). Herleitung und Prüfung stehen in `results_curved.md`,
 Abschnitt „Dipole in chiralen Gebieten (v0.69)“. Genutzt wird das Feld von `DipoleField` und damit von `solve_dipole` für
-gekrümmte geschichtete Körper. Die Raten der ebenen Elemente (`dipole_rates`) lehnen ein chirales Außenmedium weiter ab.
+gekrümmte geschichtete Körper; dort seit v0.70 auch Raten im chiralen Außenraum (je Helizitätskanal). Die Raten der ebenen
+Elemente (`dipole_rates`) lehnen ein chirales Außenmedium weiter ab.

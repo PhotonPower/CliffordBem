@@ -320,7 +320,6 @@ std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::dipole_near_field(co
 
 DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
     const Medium& ext = exterior_medium();
-    if (std::abs(ext.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem::dipole_rates: chirales Aussenmedium nicht unterstuetzt");
     int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
     const Medium& m = g_.region_medium[src];
     DipoleRates R;
@@ -337,6 +336,54 @@ DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>
     real Pf_p = 0, Pf_m = 0;                                            // freier Dipol im Quellmedium (auch chiral, v0.69)
     const real den = free_dipole_im(m, omega_, p, md, &Pf_p, &Pf_m);
     R.total = 1 + (std::imag(pe) + std::imag(mh)) / den;
+    if (std::abs(ext.chi) > 0) {
+        // chiraler Aussenraum (v0.70): je Helizitaet s (wie circular_polarization) der Kanal mit dem Projektor P_sigma, sigma = -s,
+        // und k_s = omega (n + s chi) = Medium::k(omega, sigma). Streufeld P_sigma far_field(P_sigma h_s, k_s); im Quellgebiet
+        // Aussenraum dazu der freie Dipol im selben Kanal, E_inf = k_s [s (x x a_s) x x + i x x a_s] e^{-i k_s x.r0}/(8 pi) mit
+        // a_s = s eta omega p + i omega m (chiral_dipole_field). Entgegengesetzte Helizitaeten sind orthogonal: P = P_+ + P_-,
+        // je Kanal sqrt(eps/mu)/2 int |E_inf|^2 dOmega.
+        std::vector<cplx> he = exterior_trace(h);
+        if (src == 0) { const std::vector<cplx> be = exterior_trace(b); for (std::size_t i = 0; i < he.size(); ++i) he[i] -= be[i]; }
+        const QuadraticMesh& me = exterior_mesh();
+        const cplx sea = std::sqrt(ext.eps), eta = std::sqrt(ext.mu) / std::sqrt(ext.eps);
+        const real Zw = std::real(std::sqrt(ext.eps / ext.mu));
+        std::vector<real> ct, wt; gauss_legendre(ntheta, ct, wt);
+        const int nphi = 2 * ntheta;
+        real Ps[2] = {0, 0};
+        for (int is = 0; is < 2; ++is) {
+            const int s = is == 0 ? +1 : -1, sigma = -s;
+            const cplx ks = ext.k(omega_, sigma);
+            const std::vector<cplx> hs = helicity_part(he, sigma);
+            const Multivector Pr = Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * sigma));
+            CVec3 a; for (int c = 0; c < 3; ++c) a[c] = real(s) * eta * omega_ * p[c] + cplx(0, 1) * omega_ * md[c];
+            real acc = 0;
+            CBEM_OMP(omp parallel for schedule(dynamic) reduction(+ : acc))
+            for (int i = 0; i < ntheta; ++i) {
+                const real st = std::sqrt(std::max(0.0, 1 - ct[i] * ct[i]));
+                for (int j = 0; j < nphi; ++j) {
+                    const real ph = 2 * pi * (j + 0.5) / nphi, w = wt[i] * 2 * pi / nphi;
+                    const Vec3 xh(st * std::cos(ph), st * std::sin(ph), ct[i]); const CVec3 xc = cvec(xh);
+                    const Multivector Ff = Pr * far_field_curved(me, hs, ks, xh);
+                    CVec3 E; for (int c = 0; c < 3; ++c) E[c] = Ff.c[kVec[c]] / sea;
+                    if (src == 0) {
+                        const CVec3 xa = ccross(xc, a), xax = ccross(xa, xc);
+                        const cplx f = ks * std::exp(-cplx(0, 1) * ks * dot(xh, r0)) / (8 * pi);
+                        for (int c = 0; c < 3; ++c) E[c] += f * (real(s) * xax[c] + cplx(0, 1) * xa[c]);
+                    }
+                    real e2 = 0; for (int c = 0; c < 3; ++c) e2 += std::norm(E[c]);
+                    acc += w * e2;
+                }
+            }
+            Ps[is] = 0.5 * Zw * acc;
+        }
+        const real P0 = 0.5 * omega_ * den;
+        R.radiative = (Ps[0] + Ps[1]) / P0;
+        R.nonradiative = R.total - R.radiative;
+        R.rad_plus = Ps[0] / P0; R.rad_minus = Ps[1] / P0;
+        R.glum = 2 * (Ps[0] - Ps[1]) / (Ps[0] + Ps[1]);
+        R.glum_free = 2 * (Pf_p - Pf_m) / (Pf_p + Pf_m);
+        return R;
+    }
     // Strahlende Rate: Fernfeld im Aussenraum (Dipol im Aussenraum: Dipol + Streufeld)
     const cplx ka = ext.k(omega_), sea = std::sqrt(ext.eps);
     std::vector<cplx> he = exterior_trace(h);

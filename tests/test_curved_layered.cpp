@@ -5,7 +5,8 @@
 // und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65), Felder in
 // Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66), Dipole in Schichten,
 // im Kern und aussen: gegen tools/mie_dipole.py, neutrale Schale, verlustfreie Kugel, Reziprozitaet (v0.67), Dipol in einer
-// chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69).
+// chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69), Raten
+// im chiralen Aussenraum: unsichtbare Kugel, verlustfreie Kugel, Symmetrie, Grenzfall, Reziprozitaet (v0.70).
 #include <cmath>
 #include <cstdio>
 
@@ -384,6 +385,51 @@ int main() {
         const double e12 = std::abs(a12 - a21) / std::abs(a12), e13 = std::abs(a13 - a31) / std::abs(a13);
         std::printf("  Reziprozitaet in der chiralen Schale: Schale-aussen %.1e, Schale-Schale %.1e\n", e12, e13);
         CHECK(e12 < 3e-2 && e13 < 1e-2, "Reziprozitaet in der chiralen Schale verletzt: %.1e / %.1e", e12, e13);
+    }
+    // 10. Dipolraten im chiralen Aussenraum (v0.70), chirales Wasser chi = 0,05, 320 Elemente: (a) Kugel aus dem Aussenmedium
+    //     (unsichtbar): Raten 1 und g_lum = g_lum frei (Fernfeld des freien chiralen Dipols, Zuordnung der Kanaele), Dipol aussen
+    //     und innen; (b) verlustfreie Glaskugel: nicht strahlend = 0, Raten gerade und g_lum ungerade in chi, chi = 1e-7 wie
+    //     achiral; (c) Reziprozitaet im chiralen Wirtsmedium
+    {
+        const Medium host{1.7689, 1.0, 0.05}, hostm{1.7689, 1.0, -0.05}, water{1.7689, 1.0, 0.0}, hoste{1.7689, 1.0, 1e-7};
+        const CVec3 pz{0.0, 0.0, 1.0};
+        const QuadraticMesh q4 = quadratic_icosphere(4);
+        auto problem = [&](const Medium& h, const Medium& body) {
+            CurvedLayeredGeometry g(h); add_body(g, q4, body); return CurvedLayeredScatteringProblem(g, om); };
+        auto rates = [&](const CurvedLayeredScatteringProblem& Q, const Vec3& x, const CVec3& p) {
+            const auto r = Q.solve_dipole(x, p, CVec3{}, so); return Q.dipole_rates(r.h, x, p); };
+        double wt = 0, wro = 0, wri = 0, wg = 0;
+        {
+            const CurvedLayeredScatteringProblem U = problem(host, host);
+            for (const Vec3& x : {Vec3(0, 0, 1.3), Vec3(0.2, 0.1, 0.4)})
+                for (int o = 0; o < 2; ++o) {
+                    const DipoleRates R = rates(U, x, o ? px : pz);
+                    wt = std::max(wt, std::abs(R.total - 1));
+                    (norm(x) > 1 ? wro : wri) = std::max(norm(x) > 1 ? wro : wri, std::abs(R.radiative - 1));
+                    wg = std::max(wg, std::abs(R.glum - R.glum_free));
+                }
+        }
+        std::printf("  chiraler Aussenraum, unsichtbare Kugel: gesamt - 1 %.1e, strahlend - 1 aussen %.1e / innen %.1e, g_lum - frei %.1e\n", wt, wro, wri, wg);
+        CHECK(wt < 1e-8 && wro < 1e-8 && wri < 1e-3 && wg < 1e-4, "unsichtbare Kugel im chiralen Aussenraum: %.1e %.1e %.1e %.1e", wt, wro, wri, wg);
+        const CurvedLayeredScatteringProblem A = problem(host, glass), B = problem(hostm, glass), C = problem(water, glass), E = problem(hoste, glass);
+        double wn = 0, ws = 0, wgl = 0, wl = 0;
+        for (int o = 0; o < 2; ++o) {
+            const CVec3& p = o ? px : pz; const Vec3 x(0, 0, 1.3);
+            const DipoleRates a = rates(A, x, p), b = rates(B, x, p), c = rates(C, x, p), e = rates(E, x, p);
+            wn = std::max(wn, std::abs(a.nonradiative / a.total)); ws = std::max(ws, std::abs(a.total / b.total - 1));
+            wgl = std::max(wgl, std::abs(a.glum + b.glum)); wl = std::max(wl, std::abs(e.total / c.total - 1));
+        }
+        std::printf("  Glaskugel im chiralen Wasser: nicht strahlend / gesamt %.1e, Raten gerade %.1e, g_lum ungerade %.1e, chi 1e-7 gegen achiral %.1e\n", wn, ws, wgl, wl);
+        CHECK(wn < 1e-4 && ws < 1e-6 && wgl < 1e-6 && wl < 1e-6, "Glaskugel im chiralen Aussenraum: %.1e %.1e %.1e %.1e", wn, ws, wgl, wl);
+        const Vec3 x1(0.1, 0.2, 1.3), x2(0.5, -0.9, 1.4);
+        const CVec3 p1{0.3, cplx(0, 1), 0.5}, p2{1.0, 0.2, cplx(-0.4, 0.3)};
+        auto E_at = [&](const Vec3& xs, const CVec3& ps, const Vec3& xe) {
+            const auto r = A.solve_dipole(xs, ps, CVec3{}, so); return A.dipole_near_field(r.h, xs, ps, CVec3{}, {xe})[0].E; };
+        const CVec3 E1 = E_at(x1, p1, x2), E2 = E_at(x2, p2, x1);
+        const cplx a12 = p2[0] * E1[0] + p2[1] * E1[1] + p2[2] * E1[2], a21 = p1[0] * E2[0] + p1[1] * E2[1] + p1[2] * E2[2];
+        const double er = std::abs(a12 - a21) / std::abs(a12);
+        std::printf("  Reziprozitaet im chiralen Wasser: %.1e\n", er);
+        CHECK(er < 1e-3, "Reziprozitaet im chiralen Aussenraum verletzt: %.1e", er);
     }
     REPORT();
 }

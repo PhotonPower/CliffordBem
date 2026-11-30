@@ -720,6 +720,13 @@ def test_curved_layered():
     assert Rc.total > 0 and Rc.radiative > 0 and abs(Rc.glum_free) > 0     # linearer Dipol im chiralen Medium: g_lum frei != 0
     E, H = cb.DipoleField(cb.Medium(eps=2.25, chi=0.1), 0.5, (0, 0, 0), pz).eval(np.array([0.3, 0.2, 0.5]))
     assert np.isfinite(E).all() and np.isfinite(H).all()
+    # Raten im chiralen Aussenraum (v0.70): Kugel aus dem Aussenmedium ist unsichtbar
+    host = cb.Medium(eps=1.7689, chi=0.05)
+    gu = cb.CurvedLayeredGeometry(host)
+    gu.add_body(q2, host)
+    Pu = cb.CurvedLayeredScatteringProblem(gu, 0.5)
+    Ru = Pu.dipole_rates(Pu.solve_dipole((0, 0, 1.3), pz, options=so).h, (0, 0, 1.3), pz)
+    assert abs(Ru.total - 1) < 1e-8 and abs(Ru.radiative - 1) < 1e-8 and abs(Ru.glum - Ru.glum_free) < 1e-4, Ru
 
 
 def test_type_stubs():

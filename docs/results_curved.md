@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1299,7 +1299,7 @@ Helizitäten: g_lum = 2(k₊² − k₋²)/(k₊² + k₋²).
 
 **Im Löser:** `DipoleField` nimmt chirale Medien an (achiral unverändert `dipole_field`), `dipole_rhs` damit auch chirale
 Gebiete. Die Raten sind auf den freien Dipol im chiralen Quellmedium bezogen (`free_dipole_im`); g_lum frei kommt dort aus
-den Leistungen je Helizität. Der Außenraum muss für die Raten achiral sein.
+den Leistungen je Helizität. Raten im chiralen Außenraum seit v0.70.
 
 **Prüfung im Löser** (`test_curved_layered`, Teil 9; Kern ε = 4, Glasschale bis 1,2 mit χ = ±0,1 in Wasser, Dipol bei
 r = 1,1 in der Schale, 2 × 720 Elemente):
@@ -1317,5 +1317,32 @@ betrug die Absorption radial −3,4·10⁻² wie achiral; der Rest ist Diskretis
 
 Python: `chiral_dipole_field`, `free_dipole_im`; `DipoleField` und `solve_dipole` auch in chiralen Gebieten.
 
-**Offen:** Dipol im chiralen Außenraum für die Raten (Fernfeld je Helizität mit k_±), Kräfte auf Emitter im chiralen
-Medium.
+**Offen:** Kräfte auf Emitter im chiralen Medium (Raten im chiralen Außenraum seit v0.70).
+
+## Dipolraten im chiralen Außenraum (v0.70)
+
+Im chiralen Außenraum strahlt das Feld in zwei Helizitätskanälen mit verschiedenen Wellenzahlen. Zur Helizität s (wie
+`circular_polarization`) gehört der Projektor P_σ mit σ = −s und k_s = ω(n + sχ) = `Medium::k(ω, σ)`; geprüft an
+`plane_wave_incidence` und `helicity_projector_sign`. Je Kanal ist das Fernfeld P_σ·`far_field_curved`(P_σ h_s, k_s).
+Liegt der Dipol im Außenraum, kommt sein freies Feld im selben Kanal dazu (aus `chiral_dipole_field`):
+
+  E_∞^(s) = k_s [s (x̂×a_s)×x̂ + i x̂×a_s] e^{−ik_s x̂·r₀}/(8π),   a_s = sηωp + iωm.
+
+Für χ = 0 ist die Summe der Kanäle das bisherige Fernfeld des Dipols (k²/ε = kηω). Entgegengesetzte Helizitäten sind in
+gleicher Richtung orthogonal; die Leistung ist daher die Summe der Kanäle, je Kanal √(ε/μ)/2 ∫|E_∞|² dΩ. rad_plus,
+rad_minus und g_lum sind die Kanalleistungen selbst. Achiraler Außenraum: unverändert.
+
+**Prüfung** (`test_curved_layered`, Teil 10; chirales Wasser χ = 0,05, ωa = 0,5, 320 Elemente):
+
+| Prüfung | Ergebnis |
+|---|---:|
+| unsichtbare Kugel (aus dem Außenmedium), Dipol außen bei 1,3: gesamt − 1, strahlend − 1, g_lum − g_lum frei | < 10⁻⁸, < 10⁻⁸, 4·10⁻⁶ |
+| dasselbe, Dipol innen: strahlend − 1 | 1,1·10⁻⁴ |
+| verlustfreie Glaskugel, Dipol bei 1,3: nicht strahlend / gesamt | 3·10⁻⁸ (radial), 8·10⁻⁶ (tangential) |
+| Raten gerade, g_lum ungerade in χ; χ = 10⁻⁷ gegen achiral | 3·10⁻⁹; 4·10⁻¹⁰ |
+| Reziprozität im chiralen Wasser | noch nicht gemessen (Testlauf ausstehend) |
+
+Bei der unsichtbaren Kugel trifft das berechnete Fernfeld des freien Dipols das analytische g_lum (2(P₊ − P₋)/(P₊ + P₋)
+aus `free_dipole_im`, +0,150164). Das bestätigt die Fernfeldformel und die Zuordnung der Kanäle unabhängig voneinander.
+
+**Offen:** Kräfte auf Emitter im chiralen Medium; Dipolraten der ebenen Elemente im chiralen Außenraum.

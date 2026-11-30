@@ -122,7 +122,8 @@ public:
     // aus der Spur minus Dipolspur), strahlend aus dem Fernfeld im Aussenraum, P_rad = sqrt(eps_a)/2 int |E_inf|^2 dOmega (Dipol
     // im Aussenraum: Dipol + Streufeld), bezogen auf P_0 = omega/2 free_dipole_im in R0 (achiral omega k^3 (|p|^2/eps +
     // |m|^2/mu)/(12 pi)); nicht strahlend = Absorption = gesamt - strahlend. distance/too_close bezogen auf den Rand von R0.
-    // Aussenraum achiral. g_lum frei im chiralen Quellgebiet aus den Leistungen je Helizitaet (free_dipole_im).
+    // g_lum frei im chiralen Quellgebiet aus den Leistungen je Helizitaet (free_dipole_im). Chiraler Aussenraum (v0.70): je
+    // Helizitaetskanal mit k_pm, Streufeld und freier Dipol im selben Kanal, Leistungen addiert (orthogonale Helizitaeten).
     DipoleRates dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 40) const;
     // Gesamtfeld bei Dipolanregung an beliebigen Punkten (wie near_field; enhancement = |E|^2)
     std::vector<NearFieldPoint> dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
