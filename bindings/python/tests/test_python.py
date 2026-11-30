@@ -676,6 +676,17 @@ def test_curved_layered():
     assert abs(r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1) < 2e-3, r
     assert len(r.h) == 24 * 160 and r.iterations > 0
     assert raises(ValueError, g.add_layered_body, [q2], [gold, glass])
+    # Aussenraum (v0.65): Rand = Schale (Flaeche 0), Spur darauf, Nahfeld mit Markierung, solve_rhs = solve_plane_wave
+    me = P.exterior_mesh
+    assert len(me) == 80 and P.exterior_medium.eps == 1.0
+    he = P.exterior_trace(r.h)
+    assert np.array_equal(he, r.h[:24 * 80])
+    f = cb.exterior_near_field_curved(me, he, P.exterior_medium, 0.5, Z, X, np.array([[2.0, 0, 0], [1.1, 0, 0]]))
+    assert list(f["inside"]) == [False, True] and f["enhancement"][0] > 0
+    b = cb.project_incident_curved(me, cb.PlaneWaveField(P.exterior_medium, 0.5, Z, X), P.exterior_medium)
+    rr = P.solve_rhs(b, options=so)
+    assert np.abs(rr.h - r.h).max() < 1e-12 * np.abs(r.h).max() and rr.sigma_ext == 0
+    assert raises(ValueError, P.solve_rhs, r.h)
 
 
 def test_gmsh_second_order():

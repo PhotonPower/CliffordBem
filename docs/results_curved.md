@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1164,3 +1164,29 @@ und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespe
 
 **Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
 wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.
+
+## Nahfeld und Kräfte für geschichtete Körper (v0.65)
+
+Das Feld im Außenraum hängt nur von der Spur auf seinem Rand ab, also auf den äußeren Flächen aller Körper.
+`CurvedLayeredScatteringProblem` gibt diesen Rand (`exterior_mesh()`, nach außen orientiert, eigene Nummerierung) und die
+Gesamtspur darauf (`exterior_trace(h)`) heraus. Damit arbeiten `exterior_near_field_curved`, `make_near_field_eval_curved`,
+`make_plane_wave_eval_curved` und die Kraftfunktionen unverändert wie beim homogenen Körper. Punkte innerhalb der äußeren
+Flächen, auch in den Schichten, werden als innen markiert. `solve_rhs(be)` nimmt die Spur eines beliebigen einfallenden
+Feldes auf `exterior_mesh()` (z. B. `project_incident_curved`: Strahlen, Dipole außerhalb, Felder aus Python).
+
+**Prüfung** (`test_curved_layered`, Teil 6; Goldkern Radius 1 mit Glasschale bis 1,2 in Wasser, ωa = 0,5; Referenzen
+`tools/mie_nearfield.py` und `tools/mie_force.py` mit geschichteter Kugel, an der homogenen Goldkugel gegen
+`test_curved_near_field` gegengeprüft):
+
+| Elemente je Fläche | Nahfeld \|E\|² und C, 4 Punkte 1,25–2,0 (zirkular) | Strahlungsdruck, Kugel r = 1,5 | Parallelfläche gegen Kugel |
+|---:|---:|---:|---:|
+| 320 | 0,76 % | −0,108 % | 1,0·10⁻⁵ |
+| 720 | 0,19 % | −0,023 % | 1,2·10⁻⁶ |
+
+Die Fehler fallen um den Faktor 4,0 bzw. 4,8 (O(h⁴) wäre 5,1), wie beim homogenen Körper (v0.58). Dazu: `solve_rhs` mit der
+Projektion der ebenen Welle gleich `solve_plane_wave` (1,6·10⁻¹⁵), zwei Körper ohne Schicht gleich `CurvedScatteringProblem`
+(2·10⁻¹⁵), Punkt in der Schale als innen markiert, keine Querkraft. Python: `exterior_mesh`, `exterior_trace`,
+`exterior_medium`, `solve_rhs`.
+
+**Offen:** Felder in Kernen und Schichten (Cauchy-Integrale der Spuren auf dem Rand des jeweiligen Gebiets mit dessen Medium;
+es fehlt auch eine Referenz, `tools/mie_nearfield.py` rechnet nur außen), Dipole in Schichten.

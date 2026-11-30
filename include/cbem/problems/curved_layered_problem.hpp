@@ -77,6 +77,16 @@ public:
     CurvedLayeredScatteringProblem(const CurvedLayeredGeometry& g, real omega, HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {},
                                    CurvedNearParams np = curved_layered_near_params());
     LayeredResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
+    // beliebige Anregung (v0.65): be = Spur des einfallenden Feldes auf exterior_mesh() (z. B. project_incident_curved);
+    // r.h = Aussenspuren aller Flaechen wie bei solve_plane_wave, sigma_ext und forward bleiben 0
+    LayeredResult solve_rhs(const std::vector<cplx>& be, const SolveOptions& o = {}) const;
+    // Aussenraum (v0.65): Rand des Aussenraums (die aeusseren Flaechen aller Koerper, nach aussen orientiert, in eigener
+    // Nummerierung) und die Gesamtspur darauf. Damit arbeiten exterior_near_field_curved, make_near_field_eval_curved,
+    // make_plane_wave_eval_curved und die Kraftfunktionen wie beim homogenen Koerper; das Feld im Aussenraum haengt nur von
+    // dieser Spur ab. Punkte innerhalb der aeusseren Flaechen (auch in den Schichten) werden als innen markiert.
+    const QuadraticMesh& exterior_mesh() const { return *region_mesh_[0]; }
+    std::vector<cplx> exterior_trace(const std::vector<cplx>& h) const;
+    const Medium& exterior_medium() const { return g_.region_medium[0]; }
     const QuadraticMesh& mesh() const { return all_; }                 // alle Flaechen (globale Nummerierung)
     std::size_t surface_begin(std::size_t s) const { return begin_[s]; }
     const CurvedLayeredTransmissionOperator& T() const { return *T_; }

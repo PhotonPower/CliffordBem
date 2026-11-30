@@ -1,13 +1,15 @@
 // Geschichtete Koerper auf gekruemmten Elementen (v0.62): Parallelflaeche quadratischer Netze, Rueckfuehrung auf
 // CurvedScatteringProblem ohne Schicht (ein und zwei Koerper), Goldkern mit Glasschale (dick, duenn, Doppelschale) gegen
 // Aden-Kerker (tools/mie_coated.py), optisches Theorem, chirale Schale gegen tools/mie_chiral_layered.py und
-// Spiegelsymmetrie, Nahquadratur ueber eine duenne Schicht und im Nahfeld gegen eine verschaerfte Referenz (v0.63).
+// Spiegelsymmetrie, Nahquadratur ueber eine duenne Schicht und im Nahfeld gegen eine verschaerfte Referenz (v0.63), Nahfeld
+// und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65).
 #include <cmath>
 #include <cstdio>
 
 #include "check.hpp"
 #include "cbem/problems/curved_layered_problem.hpp"
 #include "cbem/problems/curved_problem.hpp"
+#include "cbem/sources/curved_near_field.hpp"
 #include "cbem/sources/fields.hpp"
 
 using namespace cbem;
@@ -128,6 +130,66 @@ int main() {
         }
         std::printf("  Nahfeld 0,001 ... 0,3 ueber dem Element: adaptiv %.1e (Punkt %d, Hoehe %.3f), polar 10 x 8 %.1e\n", ed, lw, hw, ep_);
         CHECK(ep_ < 1e-6 && ep_ < ed, "polare Korrektur im Nahfeld: Fehler %.2e (adaptiv %.2e)", ep_, ed);
+    }
+    // 6. Nahfeld und Kraefte im Aussenraum (v0.65): Goldkern mit Glasschale bis 1,2 in Wasser gegen Mie (320 und 720 Elemente je
+    //    Flaeche), Markierung eines Punktes in der Schale, solve_rhs = solve_plane_wave, ohne Schicht und mit zwei Koerpern wie
+    //    CurvedScatteringProblem
+    {
+        const Medium water{1.7689, 1.0, 0.0};
+        const CVec3 pc = circular_polarization(d, +1);
+        const std::vector<Vec3> pts{Vec3(1.25, 0, 0), Vec3(0, 0, 1.4), Vec3(0.8, 0.64, 0.85), Vec3(2.0, 0, 0), Vec3(1.1, 0, 0)};
+        const real e2x[4] = {10.708890581, 0.225969759, 6.190481281, 1.810100861}, cx[4] = {-1.539608781, -0.724236686, -1.310072060, -0.945031970};
+        const real Fref = 14.970076233;                                   // tools/mie_force.py, x-Polarisation, |E_0| = 1
+        double wn[2] = {0, 0}, wf[2] = {0, 0}, wo[2] = {0, 0};
+        int idx = 0;
+        for (int n : {4, 6}) {
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(n, 1.2), quadratic_icosphere(n)}, {glass, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            const QuadraticMesh& me = P.exterior_mesh();
+            CHECK(me.size() == quadratic_icosphere(n).size(), "Rand des Aussenraums: %zu Elemente", me.size());
+            const auto r = P.solve_plane_wave(d, pc, so);
+            const auto f = exterior_near_field_curved(me, P.exterior_trace(r.h), water, om, d, pc, pts);
+            for (int i = 0; i < 4; ++i) {
+                wn[idx] = std::max(wn[idx], std::max(std::abs(f[i].enhancement / e2x[i] - 1), std::abs(f[i].chirality / cx[i] - 1)));
+                CHECK(!f[i].inside && !f[i].too_close, "Aussenpunkt %d falsch markiert", i);
+            }
+            CHECK(f[4].inside, "Punkt in der Schale nicht als innen markiert");
+            const auto rx = P.solve_plane_wave(d, px, so);
+            const std::vector<cplx> hx = P.exterior_trace(rx.h);
+            const NearFieldEval nf = make_plane_wave_eval_curved(me, hx, water, om, d, px);
+            const Vec3 Fs = force_on_sphere(nf, water, Vec3(0, 0, 0), 1.5), Fo = force_on_offset(nf, water, me.flat, 0.2);
+            wf[idx] = std::abs(Fs.z / Fref - 1); wo[idx] = std::abs(Fo.z / Fs.z - 1);
+            CHECK(std::abs(Fs.x) + std::abs(Fs.y) < 1e-6 * Fs.z, "Querkraft auf die beschichtete Kugel");
+            std::printf("  Nahfeld/Kraft Kern-Schale in Wasser, 2 x %zu Elemente: |E|^2, C %.3f %%, Strahlungsdruck Kugel %+.4f %%, "
+                        "Parallelflaeche gegen Kugel %.1e\n", me.size(), 100 * wn[idx], 100 * (Fs.z / Fref - 1), wo[idx]);
+            if (n == 4) {                                                // beliebige Anregung: solve_rhs mit der Projektion der ebenen Welle
+                const auto be = project_incident_curved(me, PlaneWaveField(water, om, d, px), water);
+                const auto rr = P.solve_rhs(be, so);
+                double e = 0, nn = 0; for (std::size_t i = 0; i < rr.h.size(); ++i) { e = std::max(e, std::abs(rr.h[i] - rx.h[i])); nn = std::max(nn, std::abs(rx.h[i])); }
+                std::printf("  solve_rhs gegen solve_plane_wave: %.1e\n", e / nn);
+                CHECK(e < 1e-12 * nn, "solve_rhs weicht von solve_plane_wave ab: %.1e", e / nn);
+                bool thrown = false;
+                try { P.solve_rhs(std::vector<cplx>(r.h.size()), so); } catch (const std::invalid_argument&) { thrown = true; }
+                CHECK(thrown, "solve_rhs: rechte Seite aller Flaechen angenommen");
+            }
+            ++idx;
+        }
+        CHECK(wn[0] < 0.01 && wn[1] < 0.003, "Nahfeld der beschichteten Kugel weicht von Mie ab: %.2e / %.2e", wn[0], wn[1]);
+        CHECK(wn[0] / wn[1] > 3.0, "Nahfeld konvergiert nicht schneller als O(h^2): Faktor %.2f", wn[0] / wn[1]);
+        CHECK(wf[0] < 3e-3 && wf[1] < 6e-4, "Strahlungsdruck der beschichteten Kugel weicht von Mie ab: %.2e / %.2e", wf[0], wf[1]);
+        CHECK(wo[0] < 1e-3 && wo[1] < 1e-3, "Kugel und Parallelflaeche stimmen nicht ueberein: %.1e / %.1e", wo[0], wo[1]);
+        // ohne Schicht und mit zwei Koerpern: Nahfeld wie CurvedScatteringProblem (gleiche Nahquadratur)
+        const QuadraticMesh qa = translated(quadratic_icosphere(3), Vec3(-1.3, 0, 0)), qb = translated(quadratic_icosphere(3), Vec3(1.3, 0, 0));
+        CurvedLayeredGeometry g2(water); add_body(g2, qa, gold); add_body(g2, qb, glass);
+        CurvedLayeredScatteringProblem L2(g2, om, curved_hmatrix_params(), EntryParams{}, CurvedNearParams{});
+        CurvedScatteringProblem C2({qa, qb}, {gold, glass}, om, water);
+        const std::vector<Vec3> x2{Vec3(0, 0, 0), Vec3(0, 0.4, 1.3), Vec3(-1.3, 0, 1.1)};
+        const auto f2 = exterior_near_field_curved(L2.exterior_mesh(), L2.exterior_trace(L2.solve_plane_wave(d, pc, so).h), water, om, d, pc, x2);
+        const auto f3 = exterior_near_field_curved(C2.mesh(), C2.solve_plane_wave(d, pc, so).h, water, om, d, pc, x2);
+        double e2 = 0;
+        for (int i = 0; i < 3; ++i) e2 = std::max(e2, std::abs(f2[i].enhancement / f3[i].enhancement - 1));
+        std::printf("  zwei Koerper ohne Schicht: Nahfeld gegen CurvedScatteringProblem %.1e\n", e2);
+        CHECK(e2 < 1e-9, "Nahfeld zweier Koerper weicht von CurvedScatteringProblem ab: %.1e", e2);
     }
     REPORT();
 }

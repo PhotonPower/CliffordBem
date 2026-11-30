@@ -317,6 +317,17 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
              "geometry"_a, "omega"_a, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{}, "near"_a = curved_layered_near_params())
         .def("solve_plane_wave", &CurvedLayeredScatteringProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
              py::call_guard<py::gil_scoped_release>())
+        .def("solve_rhs", [](const CurvedLayeredScatteringProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.exterior_mesh().size(), "b");
+                 return nogil([&] { return P.solve_rhs(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{},
+             "beliebige Anregung (v0.65): b = Spur des einfallenden Feldes auf exterior_mesh (z. B. project_incident_curved)")
+        .def_property_readonly("exterior_mesh", &CurvedLayeredScatteringProblem::exterior_mesh, py::return_value_policy::reference_internal,
+                               "Rand des Aussenraums (aeussere Flaechen aller Koerper; v0.65)")
+        .def("exterior_trace", [](const CurvedLayeredScatteringProblem& P, const CArr& h) {
+                 return to_numpy(P.exterior_trace(to_trace24(h, P.mesh().size(), "h")));
+             }, "h"_a, "Gesamtspur auf exterior_mesh aus den Spuren aller Flaechen (fuer Nahfeld und Kraefte; v0.65)")
+        .def_property_readonly("exterior_medium", &CurvedLayeredScatteringProblem::exterior_medium)
         .def_property_readonly("mesh", &CurvedLayeredScatteringProblem::mesh, py::return_value_policy::reference_internal, "alle Flaechen")
         .def("surface_begin", &CurvedLayeredScatteringProblem::surface_begin, "s"_a)
         .def_property_readonly("T", &CurvedLayeredScatteringProblem::T, py::return_value_policy::reference_internal)

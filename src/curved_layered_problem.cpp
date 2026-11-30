@@ -136,18 +136,32 @@ LayeredResult CurvedLayeredScatteringProblem::solve_plane_wave(const Vec3& d0, c
     const PlaneWaveIncidence inc = plane_wave_incidence(ext, omega_, d, p);   // chiral: Helizitaetswelle mit k_sigma
     const QuadraticMesh& me = *region_mesh_[0];                   // Rand des Aussenraums
     const std::vector<cplx> be = project_plane_wave_curved(me, inc.k, ext.eps, d, p);
-    std::vector<cplx> b(T_->size(), cplx(0));
-    for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * ext_el_[l] + q] = be[24 * l + q];
-    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->apply(x, y); };
-    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->precondition(x, y); };
-    LayeredResult r; const GmresResult gr = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
-    r.iterations = gr.iterations; r.residual = gr.rel_residual;
+    LayeredResult r = solve_rhs(be, o);
     std::vector<cplx> hs(be.size());
     for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) hs[24 * l + q] = r.h[24 * ext_el_[l] + q] - be[24 * l + q];
     const std::vector<cplx> hc = helicity_part(hs, inc.proj);
     r.sigma_ext = extinction_cross_section_curved(me, hc, inc.k, ext.eps, d, p);
     r.forward = forward_amplitude_curved(me, hc, inc.k, ext.eps, d, p);
     return r;
+}
+
+LayeredResult CurvedLayeredScatteringProblem::solve_rhs(const std::vector<cplx>& be, const SolveOptions& o) const {
+    if (be.size() != 24 * ext_el_.size())
+        throw std::invalid_argument("CurvedLayeredScatteringProblem::solve_rhs: rechte Seite der Laenge 24 N auf exterior_mesh() erwartet");
+    std::vector<cplx> b(T_->size(), cplx(0));
+    for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * ext_el_[l] + q] = be[24 * l + q];
+    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->apply(x, y); };
+    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->precondition(x, y); };
+    LayeredResult r; const GmresResult gr = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
+    r.iterations = gr.iterations; r.residual = gr.rel_residual;
+    return r;
+}
+
+std::vector<cplx> CurvedLayeredScatteringProblem::exterior_trace(const std::vector<cplx>& h) const {
+    if (h.size() != T_->size()) throw std::invalid_argument("CurvedLayeredScatteringProblem::exterior_trace: Spur aller Flaechen erwartet");
+    std::vector<cplx> he(24 * ext_el_.size());
+    for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) he[24 * l + q] = h[24 * ext_el_[l] + q];
+    return he;
 }
 
 double CurvedLayeredScatteringProblem::hmatrix_bytes() const { double b = 0; for (auto& h : hms_) b += h->stats().bytes(); return b; }
