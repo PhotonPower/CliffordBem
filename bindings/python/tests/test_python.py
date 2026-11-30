@@ -769,6 +769,12 @@ def test_curved_layered():
     s0 = cb.CurvedLayeredScatteringProblem(g0, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
     assert 0.5 * 0.09 < st - s0 < 1.5 * 0.09, (st, s0)                    # Aden-Kerker: Wirkung 0,0900 (grobes Netz)
     assert raises(IndexError, gt.add_thin_coating, 5, [cb.Coating(0.01, glass)])
+    gc2 = cb.CurvedLayeredGeometry()                                       # chirale duenne Schicht (v0.75): CD != 0
+    gc2.add_thin_coated_body(q2, gold, [cb.Coating(0.01, cb.Medium(eps=2.25, chi=0.1))])
+    Pc2 = cb.CurvedLayeredScatteringProblem(gc2, 0.5)
+    cdv = (Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, 1), options=so).sigma_ext
+           - Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, -1), options=so).sigma_ext)
+    assert 0.5 * 1.07e-3 < cdv < 1.5 * 1.07e-3, cdv                     # Mie: CD = 1,072e-3
 
 
 def test_type_stubs():

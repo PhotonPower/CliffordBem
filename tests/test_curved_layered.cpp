@@ -8,7 +8,7 @@
 // chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69), Raten
 // im chiralen Aussenraum: unsichtbare Kugel, verlustfreie Kugel, Symmetrie, Grenzfall, Reziprozitaet (v0.70), Kraefte bei
 // beliebiger Anregung: Feldauswerter, Impulsbilanz mit Emitterkraft und abgestrahltem Impuls (v0.71), auch im chiralen
-// Medium (v0.72); duenne Schichten erster Ordnung gegen Aden-Kerker (v0.73).
+// Medium (v0.72); duenne Schichten erster Ordnung gegen Aden-Kerker (v0.73), auch chiral (v0.75).
 #include <cmath>
 #include <cstdio>
 
@@ -520,10 +520,29 @@ int main() {
         std::printf("  duenne Schicht (Glas auf Gold): Steigung bei d = 0,002 %.4f (Mie 8,8731), Wirkung d = 0,01: f = 0 %+.2e, f = 1 %+.2e\n", sl, e0, e1);
         CHECK(std::abs(sl / 8.873092850039566 - 1) < 1e-2, "Steigung der Schichtwirkung %.4f", sl);
         CHECK(std::abs(e0) < 4e-2 && std::abs(e1) < 1e-2, "Wirkung der duennen Schicht: %.2e / %.2e", e0, e1);
-        bool thrown = false;
-        try { CurvedLayeredGeometry g; add_thin_coated_body(g, q4, gold, {Coating{0.01, Medium{2.25, 1.0, 0.1}}}); CurvedLayeredScatteringProblem(g, om); }
-        catch (const std::invalid_argument&) { thrown = true; }
-        CHECK(thrown, "chirale duenne Schicht angenommen (nur achiral)");
+    }
+    // 13. Chirale duenne Schichten (v0.75), Goldkern mit chiraler Glasschicht (eps 2,25, chi 0,1) in Vakuum, omega a = 0,5, 720
+    //     Elemente: CD = sigma_+ - sigma_- gegen tools/mie_chiral_layered.py. Pruefprogramm: f = 0: -9,4 / -4,8 / -2,4 / -0,9 %,
+    //     f = 1: +2,8 / +1,4 / +0,7 / +0,35 % bei d = 0,02 / 0,01 / 0,005 / 0,002 (Modellfehler O(d)). Chirales Wasser (chi 0,05)
+    //     mit Glasschicht 0,01: Wirkung +1,8 % gegen Mie; neutrale Schicht aus dem Aussenmedium 2e-15.
+    {
+        const Medium cg{2.25, 1.0, 0.1}, host{1.7689, 1.0, 0.05};
+        const QuadraticMesh q6 = quadratic_icosphere(6);
+        auto cd = [&](real th, real f) {
+            CurvedLayeredGeometry g; add_thin_coated_body(g, quadratic_icosphere(6, 1.0 + f * th), gold, {Coating{th, cg}}, f);
+            CurvedLayeredScatteringProblem P(g, om);
+            return P.solve_plane_wave(d, circular_polarization(d, +1), so).sigma_ext - P.solve_plane_wave(d, circular_polarization(d, -1), so).sigma_ext; };
+        const real ref = 0.0010722235637117272;                         // CD bei d = 0,01
+        const real e0 = cd(0.01, 0.0) / ref - 1, e1 = cd(0.01, 1.0) / ref - 1;
+        std::printf("  chirale duenne Schicht, CD gegen Mie (d = 0,01): f = 0 %+.2e, f = 1 %+.2e\n", e0, e1);
+        CHECK(std::abs(e0) < 0.08 && std::abs(e1) < 0.03, "CD der chiralen duennen Schicht: %.2e / %.2e", e0, e1);
+        CurvedLayeredGeometry g0(host); add_body(g0, q6, gold);
+        CurvedLayeredGeometry gn(host); add_thin_coated_body(gn, q6, gold, {Coating{0.01, host}});
+        const CVec3 pc = circular_polarization(d, +1);
+        const real a = CurvedLayeredScatteringProblem(g0, om).solve_plane_wave(d, pc, so).sigma_ext;
+        const real c = CurvedLayeredScatteringProblem(gn, om).solve_plane_wave(d, pc, so).sigma_ext;
+        std::printf("  neutrale duenne Schicht im chiralen Wasser: %.1e\n", std::abs(c / a - 1));
+        CHECK(std::abs(c / a - 1) < 1e-12, "neutrale duenne Schicht im chiralen Aussenraum wirkt: %.1e", std::abs(c / a - 1));
     }
     REPORT();
 }

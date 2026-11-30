@@ -66,8 +66,9 @@ int add_thin_coated_body(CurvedLayeredGeometry& g, const QuadraticMesh& surface,
 // bei stueckweise konstanten Dichten haben die linearen Dichten im Element einen Flaechengradienten: grad_G und div_G werden je
 // Element exakt aus der quadratischen Geometrie gebildet (Metrik, Ableitung der Normalen), Spruenge der Dichten zwischen
 // Elementen bleiben unberuecksichtigt (gebrochene Ableitung, fuer glatte Spuren O(h)). Ergebnis: L_G je Element (24 x 24,
-// lokal), J_eff = J_G + L_G. Achirale Medien; gueltig fuer d << Kruemmungsradius, d |k| << 1. Addiert L_G zu JG der Elemente
-// elems (globale Indizes in m).
+// lokal), J_eff = J_G + L_G. Seit v0.75 auch Pasteur-Medien (Kern, Schichten, aussen): E_n = (mu D_n - i chi B_n)/Delta,
+// H_n = (eps B_n + i chi D_n)/Delta, B_t = mu H_t - i chi E_t, D_t = eps E_t + i chi H_t je Medium (Delta = eps mu - chi^2).
+// Gueltig fuer d << Kruemmungsradius, d |k| << 1. Addiert L_G zu JG der Elemente elems (globale Indizes in m).
 // Kopplung zwischen Elementen: Zeilen von Element row, Spalten von Element col (24 x 24, zeilenweise)
 struct CurvedCoupling { std::size_t row = 0, col = 0; std::vector<cplx> B; };
 // coup != nullptr: konsistente Flaechenableitungen ueber die Kanten (partielle Integration im Element mit dem Kantenmittel

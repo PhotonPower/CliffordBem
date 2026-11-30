@@ -1912,7 +1912,7 @@ class CurvedLayeredGeometry:
         """
     def add_thin_coating(self, surface: typing.SupportsInt | typing.SupportsIndex, coatings: collections.abc.Sequence[Coating], inner_fraction: typing.SupportsFloat | typing.SupportsIndex = 0.0) -> None:
         """
-        duenne Schichten auf einer Flaeche in der Naeherung erster Ordnung (v0.73; von innen nach aussen)
+        duenne Schichten auf einer Flaeche in der Naeherung erster Ordnung (v0.73, chiral seit v0.75; von innen nach aussen)
         """
     @property
     def elements(self) -> int:

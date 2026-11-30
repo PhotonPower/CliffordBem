@@ -1,4 +1,4 @@
-# Architektur und Ausbauplan (Stand 0.74)
+# Architektur und Ausbauplan (Stand 0.75)
 
 ## Leitlinien
 

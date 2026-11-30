@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72), dünne Schichten erster Ordnung (v0.73)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72), dünne Schichten erster Ordnung (v0.73), chirale dünne Schichten (v0.75)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1447,7 +1447,35 @@ Glasschale gegen Aden-Kerker 2·10⁻⁶ bis 2,5·10⁻⁵, aber mit zwei Fläch
 Näherung kostet so viel wie der Körper ohne Schicht.
 
 API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)`, `add_thin_coated_body`,
-`curved_thin_layer_blocks`. Nur achirale Medien. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
+`curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
 nicht gelaufen.
 
-**Offen:** chirale dünne Schichten (Dirac-Form wie bei ebenen Elementen), Zweitor auf gekrümmten Elementen.
+**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75).
+
+## Chirale dünne Schichten (v0.75)
+
+Die Sprungbedingungen erster Ordnung gelten für Pasteur-Medien genauso: Stetig über die Schicht sind E_t, H_t, D_n und B_n,
+und der Sprung ist d mal die Differenz ihrer Normalableitungen in der Schicht und im verdrängten Medium. Mit den chiralen
+Materialbeziehungen E_n = (μD_n − iχB_n)/Δ, H_n = (εB_n + iχD_n)/Δ (Δ = εμ − χ²), B_t = μH_t − iχE_t, D_t = εE_t + iχH_t:
+
+  [E_t] = ∇_Γ(A_ED D_n + A_EB B_n) − iω n×(Bt_H H_t + Bt_E E_t),
+  [H_t] = ∇_Γ(A_HD D_n + A_HB B_n) + iω n×(Dt_E E_t + Dt_H H_t),
+  [D_n] = −div_Γ(Dt_E E_t + Dt_H H_t),   [B_n] = −div_Γ(Bt_H H_t + Bt_E E_t),
+
+mit den d-gewichteten Differenzen der Koeffizienten (z. B. A_ED = Σ d(μ_c/Δ_c − μ_X/Δ_X), Bt_E = −iΣ d(χ_c − χ_X)). Die
+Innenseite folgt aus den Beziehungen des Kernmediums. Für χ = 0 ist das v0.73; die achirale Steigung (8,91894 bei
+d = 0,002, 320 Elemente) ist nach dem Umbau bitgleich. Kern, Schichten und Außenraum dürfen chiral sein; die Kantenterme
+bleiben wie in v0.73.
+
+**Prüfung** (Prüfprogramme; Goldkern mit chiraler Glasschicht ε = 2,25, χ = 0,1 in Vakuum, ωa = 0,5, 720 Elemente;
+CD = σ₊ − σ₋ gegen `tools/mie_chiral_layered.py`):
+
+| f | d = 0,02 | d = 0,01 | d = 0,005 | d = 0,002 |
+|---:|---:|---:|---:|---:|
+| 0 | −9,4 % | −4,8 % | −2,4 % | −0,88 % |
+| 1 | +2,8 % | +1,4 % | +0,73 % | +0,35 % |
+
+Der Fehler fällt linear mit d; bei d = 0,002 ist CD/d = 0,1001 (f = 0) bzw. 0,1014 (f = 1) gegen 0,1010 nach Mie. In
+chiralem Wasser (χ = 0,05) als Außenraum hat eine achirale Glasschicht von 0,01 eine Wirkung mit +1,8 % Fehler, wie in
+Vakuum; eine Schicht aus dem Außenmedium selbst wirkt nicht (2·10⁻¹⁵). Testteil `test_curved_layered` (13) und
+Python-Prüfung geschrieben, noch nicht gelaufen.

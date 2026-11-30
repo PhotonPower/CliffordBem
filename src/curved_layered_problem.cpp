@@ -561,20 +561,65 @@ int add_thin_coated_body(CurvedLayeredGeometry& g, const QuadraticMesh& surface,
 void curved_thin_layer_blocks(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const std::vector<std::size_t>& elems,
                               const Medium& in, const Medium& out, const std::vector<Coating>& coatings, real f, real omega,
                               std::vector<std::vector<cplx>>& JG, std::vector<CurvedCoupling>* coup) {
-    if (std::abs(in.chi) > 0 || std::abs(out.chi) > 0) throw std::invalid_argument("curved_thin_layer_blocks: nur achirale Medien");
+    // Sprungbedingungen erster Ordnung fuer Pasteur-Medien (v0.75; achiral wie v0.73). Stetig ueber die Schicht: E_t, H_t, D_n, B_n.
+    // Je Medium E_n = (mu D_n - i chi B_n)/Delta, H_n = (eps B_n + i chi D_n)/Delta (Delta = eps mu - chi^2), B_t = mu H_t - i chi E_t,
+    // D_t = eps E_t + i chi H_t. Mit Differenzen Schicht minus verdraengtes Medium, mit d gewichtet und summiert:
+    //   [E_t] = grad_G(A_ED D_n + A_EB B_n) - i omega n x (Bt_H H_t + Bt_E E_t),
+    //   [H_t] = grad_G(A_HD D_n + A_HB B_n) + i omega n x (Dt_E E_t + Dt_H H_t),
+    //   [D_n] = -div_G(Dt_E E_t + Dt_H H_t),   [B_n] = -div_G(Bt_H H_t + Bt_E E_t).
+    // Innenseite: delta E_t = -[E_t] usw., delta E_n, delta H_n aus den Beziehungen des Innenmediums.
     if (!(f >= 0.0 && f <= 1.0)) throw std::invalid_argument("curved_thin_layer_blocks: inner_fraction muss in [0, 1] liegen");
-    cplx aE = 0, bE = 0, aH = 0, bH = 0;
+    const cplx I1(0, 1);
+    struct Rel { cplx eD, eB, hD, hB; };                                // E_n = eD D_n + eB B_n, H_n = hD D_n + hB B_n
+    auto rel = [&](const Medium& md) { const cplx De = md.eps * md.mu - md.chi * md.chi; return Rel{md.mu / De, -I1 * md.chi / De, I1 * md.chi / De, md.eps / De}; };
+    cplx AED = 0, AEB = 0, AHD = 0, AHB = 0, BtH = 0, BtE = 0, DtE = 0, DtH = 0;
     for (const Coating& c : coatings) {
-        if (std::abs(c.medium.chi) > 0) throw std::invalid_argument("curved_thin_layer_blocks: nur achirale Schichten");
         if (!(c.thickness >= 0)) throw std::invalid_argument("curved_thin_layer_blocks: negative Schichtdicke");
+        const Rel rc = rel(c.medium);
         for (int side = 0; side < 2; ++side) {                          // Anteil innen (verdraengt in) und aussen (verdraengt out)
             const Medium& X = side == 0 ? in : out; const real d = c.thickness * (side == 0 ? f : 1.0 - f);
-            aE += d * (1.0 / c.medium.eps - 1.0 / X.eps); bE += d * (c.medium.eps - X.eps);
-            aH += d * (1.0 / c.medium.mu - 1.0 / X.mu);   bH += d * (c.medium.mu - X.mu);
+            const Rel rx = rel(X);
+            AED += d * (rc.eD - rx.eD); AEB += d * (rc.eB - rx.eB); AHD += d * (rc.hD - rx.hD); AHB += d * (rc.hB - rx.hB);
+            BtH += d * (c.medium.mu - X.mu); BtE += -I1 * d * (c.medium.chi - X.chi);
+            DtE += d * (c.medium.eps - X.eps); DtH += I1 * d * (c.medium.chi - X.chi);
         }
     }
+    const Rel r1 = rel(in);
     const cplx se2 = std::sqrt(out.eps), sm2 = std::sqrt(out.mu), se1 = std::sqrt(in.eps), sm1 = std::sqrt(in.mu), iw(0, omega);
     const int VEC[3] = {1, 2, 4}, BIV[3] = {6, 5, 3}; const real BS[3] = {1, -1, 1};
+    auto cdot = [](const Vec3& n, const CVec3& a) { return n.x * a[0] + n.y * a[1] + n.z * a[2]; };
+    auto ncross = [](const Vec3& n, const CVec3& a) { return CVec3{n.y * a[2] - n.z * a[1], n.z * a[0] - n.x * a[2], n.x * a[1] - n.y * a[0]}; };
+    // Eingang (cin): Spur e_cin; E = Vektoranteil / sqrt(eps2), H = Bivektoranteil * BS / sqrt(mu2) (konstante Vektoren Eh, Hh)
+    // Daraus die konstanten Vektoren fuer psi (n.A): D_n -> AD, B_n -> AB; S_E = A_ED D_n + A_EB B_n -> ASE, S_H -> ASH;
+    // tangentiale Groessen psi P V: Delta D_t -> VD, Delta B_t -> VB
+    struct Inp { CVec3 ASE, ASH, VD, VB; bool zero; };
+    Inp inp[8];
+    for (int cin = 0; cin < 8; ++cin) {
+        CVec3 Eh{0, 0, 0}, Hh{0, 0, 0}; bool any = false;
+        for (int d = 0; d < 3; ++d) {
+            if (cin == VEC[d]) { Eh[d] = 1.0 / se2; any = true; }
+            if (cin == BIV[d]) { Hh[d] = BS[d] / sm2; any = true; }
+        }
+        Inp& q = inp[cin]; q.zero = !any;
+        for (int d = 0; d < 3; ++d) {
+            const cplx AD = out.eps * Eh[d] + I1 * out.chi * Hh[d], AB = out.mu * Hh[d] - I1 * out.chi * Eh[d];
+            q.ASE[d] = AED * AD + AEB * AB; q.ASH[d] = AHD * AD + AHB * AB;
+            q.VD[d] = DtE * Eh[d] + DtH * Hh[d]; q.VB[d] = BtH * Hh[d] + BtE * Eh[d];
+        }
+    }
+    // Innenseite aus den Spruengen (Werte): delta = -Sprung; Beitrag zur Spur sqrt(eps1)(dE_t + n dE_n), sqrt(mu1)(dH_t + n dH_n)
+    auto add_inner = [&](std::vector<cplx>& T, const Vec3& n, const real* psia, real w, int b, int cin,
+                         const CVec3& jEt, const CVec3& jHt, cplx jDn, cplx jBn) {
+        const cplx dEn = r1.eD * (-jDn) + r1.eB * (-jBn), dHn = r1.hD * (-jDn) + r1.hB * (-jBn);
+        const real nr[3] = {n.x, n.y, n.z};
+        for (int d = 0; d < 3; ++d) {
+            const cplx dv = se1 * (-jEt[d] + nr[d] * dEn), dh = sm1 * (-jHt[d] + nr[d] * dHn);
+            for (int a = 0; a < 3; ++a) {
+                T[(8 * a + VEC[d]) * 24 + 8 * b + cin] += w * psia[a] * dv;
+                T[(8 * a + BIV[d]) * 24 + 8 * b + cin] += w * psia[a] * dh * BS[d];
+            }
+        }
+    };
     const QuadRule r = QuadRule::subdivided(2);
     const real dlu[3] = {-1, 1, 0}, dlv[3] = {-1, 0, 1};               // Ableitungen der baryzentrischen lambda nach u, v
     CBEM_OMP(omp parallel for schedule(dynamic, 8))
@@ -585,9 +630,9 @@ void curved_thin_layer_blocks(const QuadraticMesh& m, const std::vector<std::arr
         const Vec3 Bp = V[0] * -3.0 - V[1] + M[0] * 4.0, Cp = V[0] * -3.0 - V[2] + M[2] * 4.0;
         const Vec3 Dp = (V[0] + V[1]) * 2.0 - M[0] * 4.0, Ep = (V[0] - M[0] + M[1] - M[2]) * 4.0, Fp = (V[0] + V[2]) * 2.0 - M[2] * 4.0;
         std::vector<cplx>& G = JG[t];
-        for (std::size_t q = 0; q < r.w.size(); ++q) {
-            const real u = r.bary[q][1], v = r.bary[q][2];
-            const real lam[3] = {r.bary[q][0], u, v};
+        for (std::size_t qp = 0; qp < r.w.size(); ++qp) {
+            const real u = r.bary[qp][1], v = r.bary[qp][2];
+            const real lam[3] = {r.bary[qp][0], u, v};
             const Vec3 Xu = Bp + Dp * (2 * u) + Ep * v, Xv = Cp + Ep * u + Fp * (2 * v);
             const Vec3 Xuu = Dp * 2.0, Xuv = Ep, Xvv = Fp * 2.0;
             const Vec3 c = cross(Xu, Xv); const real J = norm(c); const Vec3 n = c / J;
@@ -595,91 +640,57 @@ void curved_thin_layer_blocks(const QuadraticMesh& m, const std::vector<std::arr
             const Vec3 nu = tang(cross(Xuu, Xv) + cross(Xu, Xuv)) / J, nv = tang(cross(Xuv, Xv) + cross(Xu, Xvv)) / J;
             const real g11 = dot(Xu, Xu), g12 = dot(Xu, Xv), g22 = dot(Xv, Xv), det = g11 * g22 - g12 * g12;
             const real i11 = g22 / det, i12 = -g12 / det, i22 = g11 / det;
-            const real w = 0.5 * r.w[q] * J;
+            const real w = 0.5 * r.w[qp] * J;
             real psi[3], pu[3], pv[3];
             for (int a = 0; a < 3; ++a) {
                 psi[a] = pu[a] = pv[a] = 0;
                 for (int k = 0; k < 3; ++k) { psi[a] += S[t][a * 3 + k] * lam[k]; pu[a] += S[t][a * 3 + k] * dlu[k]; pv[a] += S[t][a * 3 + k] * dlv[k]; }
             }
-            // Flaechengradient eines Skalars aus (f_u, f_v); Flaechendivergenz aus (d_u v . X_j)
-            auto gradG = [&](cplx fu, cplx fv, cplx* g) {
-                const cplx cu = i11 * fu + i12 * fv, cv = i12 * fu + i22 * fv;
-                g[0] = cu * Xu.x + cv * Xv.x; g[1] = cu * Xu.y + cv * Xv.y; g[2] = cu * Xu.z + cv * Xv.z;
-            };
             for (int b = 0; b < 3; ++b)
                 for (int cin = 0; cin < 8; ++cin) {
-                    // Eingang: Spur psi_b e_cin; E = Vektoranteil / sqrt(eps2), H = Bivektoranteil * BS / sqrt(mu2)
-                    Vec3 Eh(0, 0, 0), Hh(0, 0, 0); cplx sE = 0, sH = 0;
-                    for (int d = 0; d < 3; ++d) {
-                        if (cin == VEC[d]) { (d == 0 ? Eh.x : d == 1 ? Eh.y : Eh.z) = 1.0; sE = 1.0 / se2; }
-                        if (cin == BIV[d]) { (d == 0 ? Hh.x : d == 1 ? Hh.y : Hh.z) = BS[d]; sH = 1.0 / sm2; }
-                    }
-                    if (sE == cplx(0) && sH == cplx(0)) continue;               // Skalar- und Pseudoskalaranteil: keine Schichtwirkung
-                    // D_n = eps2 psi (n.E^) sE, B_n = mu2 psi (n.H^) sH; Ableitungen nach u, v
-                    const cplx gEn[2] = {out.eps * sE * (pu[b] * dot(n, Eh) + psi[b] * dot(nu, Eh)), out.eps * sE * (pv[b] * dot(n, Eh) + psi[b] * dot(nv, Eh))};
-                    const cplx gHn[2] = {out.mu * sH * (pu[b] * dot(n, Hh) + psi[b] * dot(nu, Hh)), out.mu * sH * (pv[b] * dot(n, Hh) + psi[b] * dot(nv, Hh))};
-                    cplx gradDn[3], gradBn[3];
-                    gradG(gEn[0], gEn[1], gradDn); gradG(gHn[0], gHn[1], gradBn);
-                    // div_G (psi P a) = sum g^ij [(a.X_j) psi_i - (n.a)(n_i.X_j) psi]
-                    auto divG = [&](const Vec3& a) {
-                        const real na = dot(n, a);
-                        const real du_u = dot(a, Xu) * pu[b] - na * dot(nu, Xu) * psi[b], du_v = dot(a, Xv) * pu[b] - na * dot(nu, Xv) * psi[b];
-                        const real dv_u = dot(a, Xu) * pv[b] - na * dot(nv, Xu) * psi[b], dv_v = dot(a, Xv) * pv[b] - na * dot(nv, Xv) * psi[b];
+                    const Inp& q = inp[cin];
+                    if (q.zero) continue;                                       // Skalar- und Pseudoskalaranteil: keine Schichtwirkung
+                    // grad_G psi_b (n.A) aus den Ableitungen nach u, v
+                    auto grad = [&](const CVec3& A, CVec3& g) {
+                        const cplx fu = pu[b] * cdot(n, A) + psi[b] * cdot(nu, A), fv = pv[b] * cdot(n, A) + psi[b] * cdot(nv, A);
+                        const cplx cu = i11 * fu + i12 * fv, cv = i12 * fu + i22 * fv;
+                        g = {cu * Xu.x + cv * Xv.x, cu * Xu.y + cv * Xv.y, cu * Xu.z + cv * Xv.z};
+                    };
+                    // div_G (psi_b P V) = sum g^ij [(V.X_j) psi_i - (n.V)(n_i.X_j) psi]
+                    auto divg = [&](const CVec3& Vv) {
+                        const cplx na = cdot(n, Vv), aXu = cdot(Xu, Vv), aXv = cdot(Xv, Vv);
+                        const cplx du_u = aXu * pu[b] - na * dot(nu, Xu) * psi[b], du_v = aXv * pu[b] - na * dot(nu, Xv) * psi[b];
+                        const cplx dv_u = aXu * pv[b] - na * dot(nv, Xu) * psi[b], dv_v = aXv * pv[b] - na * dot(nv, Xv) * psi[b];
                         return i11 * du_u + i12 * (du_v + dv_u) + i22 * dv_v;
                     };
-                    const cplx divEt = sE * divG(Eh), divHt = sH * divG(Hh);
-                    const Vec3 nxE = cross(n, Eh), nxH = cross(n, Hh);
-                    const cplx jDn = -bE * divEt, jBn = -bH * divHt;
-                    const real nn[3] = {n.x, n.y, n.z}, nxe[3] = {nxE.x, nxE.y, nxE.z}, nxh[3] = {nxH.x, nxH.y, nxH.z};
-                    cplx dvv[3], dhh[3];
-                    for (int d = 0; d < 3; ++d) {
-                        const cplx jEt = aE * gradDn[d] - iw * bH * psi[b] * sH * nxh[d];
-                        const cplx jHt = aH * gradBn[d] + iw * bE * psi[b] * sE * nxe[d];
-                        dvv[d] = -se1 * (jEt + jDn / in.eps * nn[d]);
-                        dhh[d] = -sm1 * (jHt + jBn / in.mu * nn[d]);
-                    }
-                    for (int a = 0; a < 3; ++a) {
-                        const real wa = w * psi[a];
-                        for (int d = 0; d < 3; ++d) {
-                            G[(8 * a + VEC[d]) * 24 + 8 * b + cin] += wa * dvv[d];
-                            G[(8 * a + BIV[d]) * 24 + 8 * b + cin] += wa * dhh[d] * BS[d];
-                        }
-                    }
+                    CVec3 gE, gH; grad(q.ASE, gE); grad(q.ASH, gH);
+                    const CVec3 nB = ncross(n, q.VB), nD = ncross(n, q.VD);
+                    CVec3 jEt, jHt;
+                    for (int d = 0; d < 3; ++d) { jEt[d] = gE[d] - iw * psi[b] * nB[d]; jHt[d] = gH[d] + iw * psi[b] * nD[d]; }
+                    const cplx jDn = -divg(q.VD), jBn = -divg(q.VB);
+                    add_inner(G, n, psi, w, b, cin, jEt, jHt, jDn, jBn);
                 }
         }
     }
     if (!coup) return;
-    // Kantenterme: ∫_tau psi_a grad f = gebrochen + ∮ psi_a (f_mittel - f_eigen) nu = gebrochen + 1/2 ∮ psi_a (f_nb - f_eigen) nu,
-    // ebenso div (v.nu); f = D_n, B_n bzw. v = E_t, H_t der Spur. Eigenanteil in JG[t], Nachbaranteil als Kopplung (t, t_nb).
+    // Kantenterme: ∫_tau psi_a grad f = gebrochen + 1/2 ∮ psi_a (f_nb - f_eigen) nu, ebenso div (v.nu); f = S_E, S_H bzw.
+    // v = Delta D_t, Delta B_t der Spur. Eigenanteil in JG[t], Nachbaranteil als Kopplung (t, t_nb).
     std::map<std::pair<int, int>, std::vector<std::pair<std::size_t, int>>> edges;
     for (std::size_t t : elems)
         for (int e = 0; e < 3; ++e) {
             const int a = m.flat.T[t][e], b = m.flat.T[t][(e + 1) % 3];
             edges[{std::min(a, b), std::max(a, b)}].emplace_back(t, e);
         }
+    for (const auto& kv : edges)                                         // vor der parallelen Schleife pruefen (dort kein throw)
+        if (kv.second.size() != 2) throw std::invalid_argument("curved_thin_layer_blocks: Flaeche nicht geschlossen oder nicht konform");
     std::vector<real> gs, gw; gauss_legendre01(6, gs, gw);
-    // Geometrie eines Elements am baryzentrischen Punkt l: X_u, X_v, n
     auto frame = [&](std::size_t t, const real* l, Vec3& Xu, Vec3& Xv, Vec3& n) {
         const auto V = m.flat.vertices(t); const auto& M = m.mid[t];
         const Vec3 Bp = V[0] * -3.0 - V[1] + M[0] * 4.0, Cp = V[0] * -3.0 - V[2] + M[2] * 4.0;
         const Vec3 Dp = (V[0] + V[1]) * 2.0 - M[0] * 4.0, Ep = (V[0] - M[0] + M[1] - M[2]) * 4.0, Fp = (V[0] + V[2]) * 2.0 - M[2] * 4.0;
         Xu = Bp + Dp * (2 * l[1]) + Ep * l[2]; Xv = Cp + Ep * l[1] + Fp * (2 * l[2]);
-        const Vec3 c = cross(Xu, Xv); n = c / norm(c);
+        const Vec3 cc = cross(Xu, Xv); n = cc / norm(cc);
     };
-    // Spurgroessen eines Elements fuer Eingang (b, cin) an einem Punkt: D_n bzw. B_n (Skalar) und E_t bzw. H_t (Vektor)
-    auto trial = [&](std::size_t t, const real* l, const Vec3& n, int b, int cin, cplx& fE, cplx& fH, CVec3& vE, CVec3& vH) {
-        real psi = 0; for (int k = 0; k < 3; ++k) psi += S[t][b * 3 + k] * l[k];
-        Vec3 Eh(0, 0, 0), Hh(0, 0, 0); cplx sE = 0, sH = 0;
-        for (int d = 0; d < 3; ++d) {
-            if (cin == VEC[d]) { (d == 0 ? Eh.x : d == 1 ? Eh.y : Eh.z) = 1.0; sE = 1.0 / se2; }
-            if (cin == BIV[d]) { (d == 0 ? Hh.x : d == 1 ? Hh.y : Hh.z) = BS[d]; sH = 1.0 / sm2; }
-        }
-        fE = out.eps * sE * psi * dot(n, Eh); fH = out.mu * sH * psi * dot(n, Hh);
-        const Vec3 Et = Eh - n * dot(n, Eh), Ht = Hh - n * dot(n, Hh);
-        vE = {sE * psi * Et.x, sE * psi * Et.y, sE * psi * Et.z}; vH = {sH * psi * Ht.x, sH * psi * Ht.y, sH * psi * Ht.z};
-    };
-    for (const auto& kv : edges)                                         // vor der parallelen Schleife pruefen (dort kein throw)
-        if (kv.second.size() != 2) throw std::invalid_argument("curved_thin_layer_blocks: Flaeche nicht geschlossen oder nicht konform");
     std::vector<std::size_t> pos(m.size(), 0);
     for (std::size_t i = 0; i < elems.size(); ++i) pos[elems[i]] = i;
     const std::size_t c0 = coup->size();
@@ -704,31 +715,28 @@ void curved_thin_layer_blocks(const QuadraticMesh& m, const std::vector<std::arr
                 const real dl[3] = {e == 0 ? -1.0 : e == 2 ? 1.0 : 0.0, e == 0 ? 1.0 : e == 1 ? -1.0 : 0.0, e == 1 ? 1.0 : e == 2 ? -1.0 : 0.0};
                 const Vec3 dX = Xu * dl[1] + Xv * dl[2];                        // dX/ds entlang der Kante (u = lambda_1, v = lambda_2)
                 const real len = norm(dX);
-                const Vec3 nu = cross(dX, n) / len;                             // Konormale nach aussen (Umlauf gegen den Uhrzeigersinn)
+                const Vec3 nuv = cross(dX, n) / len;                            // Konormale nach aussen (Umlauf gegen den Uhrzeigersinn)
                 const real w = gw[k] * len;
                 real psia[3];
                 for (int a = 0; a < 3; ++a) { psia[a] = 0; for (int q = 0; q < 3; ++q) psia[a] += S[t][a * 3 + q] * l[q]; }
-                const real nr[3] = {n.x, n.y, n.z}, nur[3] = {nu.x, nu.y, nu.z};
                 for (int side = 0; side < 2; ++side) {                          // 0: eigenes Element (-1/2), 1: Nachbar (+1/2)
                     const std::size_t ts = side == 0 ? t : tn; const real* ls = side == 0 ? l : ln; const Vec3& ns = side == 0 ? n : nn;
                     const real sg = side == 0 ? -0.5 : 0.5;
-                    for (int b = 0; b < 3; ++b)
+                    std::vector<cplx>& T = side == 0 ? G : C.B;
+                    for (int b = 0; b < 3; ++b) {
+                        real psib = 0; for (int q = 0; q < 3; ++q) psib += S[ts][b * 3 + q] * ls[q];
                         for (int cin = 0; cin < 8; ++cin) {
-                            cplx fE, fH; CVec3 vE, vH; trial(ts, ls, ns, b, cin, fE, fH, vE, vH);
-                            if (fE == cplx(0) && fH == cplx(0) && vE[0] == cplx(0) && vE[1] == cplx(0) && vE[2] == cplx(0) &&
-                                vH[0] == cplx(0) && vH[1] == cplx(0) && vH[2] == cplx(0)) continue;
-                            const cplx divE = sg * (vE[0] * nu.x + vE[1] * nu.y + vE[2] * nu.z), divH = sg * (vH[0] * nu.x + vH[1] * nu.y + vH[2] * nu.z);
-                            const cplx jDn = -bE * divE, jBn = -bH * divH;
-                            std::vector<cplx>& T = side == 0 ? G : C.B;
-                            for (int d = 0; d < 3; ++d) {
-                                const cplx jEt = aE * sg * fE * nur[d], jHt = aH * sg * fH * nur[d];
-                                const cplx dv = -se1 * (jEt + jDn / in.eps * nr[d]), dh = -sm1 * (jHt + jBn / in.mu * nr[d]);
-                                for (int a = 0; a < 3; ++a) {
-                                    T[(8 * a + VEC[d]) * 24 + 8 * b + cin] += w * psia[a] * dv;
-                                    T[(8 * a + BIV[d]) * 24 + 8 * b + cin] += w * psia[a] * dh * BS[d];
-                                }
-                            }
+                            const Inp& q = inp[cin];
+                            if (q.zero) continue;
+                            // Werte der Seite: S_E = psi (n.ASE), S_H = psi (n.ASH), Delta D_t = psi P VD, Delta B_t = psi P VB
+                            const cplx SE = psib * cdot(ns, q.ASE), SH = psib * cdot(ns, q.ASH);
+                            auto tangv = [&](const CVec3& Vv) { const cplx nv = cdot(ns, Vv); return CVec3{psib * (Vv[0] - nv * ns.x), psib * (Vv[1] - nv * ns.y), psib * (Vv[2] - nv * ns.z)}; };
+                            const CVec3 Dt = tangv(q.VD), Bt = tangv(q.VB);
+                            const cplx jDn = -sg * cdot(nuv, Dt), jBn = -sg * cdot(nuv, Bt);
+                            const CVec3 jEt{sg * SE * nuv.x, sg * SE * nuv.y, sg * SE * nuv.z}, jHt{sg * SH * nuv.x, sg * SH * nuv.y, sg * SH * nuv.z};
+                            add_inner(T, n, psia, w, b, cin, jEt, jHt, jDn, jBn);
                         }
+                    }
                 }
             }
         }
