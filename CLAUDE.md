@@ -27,6 +27,17 @@ pip install .                                                           # Python
 ```
 
 - Optionen: `CBEM_OPENMP` (an), `CBEM_NATIVE` (aus; für eigene Rechnungen lohnend, Produkt doppelt so schnell), `CBEM_FAST_COMPLEX` (an, `-fcx-fortran-rules`), `CBEM_BUILD_TESTS` (an), `CBEM_BUILD_APPS` (an), `CBEM_BUILD_PYTHON` (aus).
+- **macOS (Apple clang, arm64):** OpenMP über `libomp` aus Homebrew (`brew install libomp`); Apple clang findet es nur mit
+  Hinweisen. Python-Pakete in einer venv, deren Interpreter CMake ausdrücklich bekommt (sonst nimmt `test_glmt` die
+  System-Python ohne NumPy):
+  ```bash
+  OMP=/opt/homebrew/opt/libomp; PY=/pfad/zur/venv/bin/python        # venv mit pybind11 numpy scipy
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCBEM_BUILD_PYTHON=ON \
+    -DPython_EXECUTABLE=$PY -DPython3_EXECUTABLE=$PY \
+    -DOpenMP_CXX_FLAGS="-Xpreprocessor -fopenmp -I$OMP/include" -DOpenMP_CXX_LIB_NAMES=omp \
+    -DOpenMP_omp_LIBRARY=$OMP/lib/libomp.dylib
+  ```
+  `-fcx-fortran-rules` wird angenommen. Volle Suite mit `OMP_NUM_THREADS=1 ctest -j6` auf einem M-Chip etwa 9 Minuten.
 - **Laufzeit:** Der volle Testlauf dauert auf einem Kern etwa 45 Minuten. Die längsten Tests sind `test_optical_force`
   (~200 s), `test_hodlr`, `test_twoport`, `test_dipole` (~170 s), `test_curved` (~90 s) und `test_python` (~85 s).
   Bei Änderungen nur die betroffenen Tests laufen lassen; vor Versionen, die gemeinsam genutzten Code ändern, den vollen
@@ -109,6 +120,11 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 - Lang laufende Befehle (Bau, ctest) mit `setsid nohup … &` in eine Protokolldatei starten und kurz abfragen.
 - Windows/MinGW (MSYS2 ucrt64): Programme werden statisch gelinkt (`-static` in `CMakeLists.txt`). Ohne das luden sie
   über den PATH die `libstdc++-6.dll` aus Git for Windows, und `test_materials`/`test_gmsh` stürzten in den Dateistreams ab.
+- Apple clang auf arm64 fasst `a*b + c` standardmäßig zu FMA zusammen (`-ffp-contract=on`), GCC auf x86 ohne
+  `-march` nicht. Ergebnisse unterscheiden sich daher zwischen den Plattformen in der Rundung; Vergleiche zweier getrennt
+  iterativ gelöster Probleme (z. B. Spiegelsymmetrie χ ↔ −χ) liegen dann bei 1–2·10⁻⁶ (Kraft) bzw. 1–2·10⁻⁸ (σ_ext).
+  Solche Toleranzen mit Abstand zum Rauschen wählen; bitgleiche Vergleiche nur innerhalb eines Baus und nicht zwischen
+  NumPy und C++-Bibliotheksfunktionen (`np.exp` und `std::exp` runden auf macOS an einzelnen Stellen um 1 ULP verschieden).
 - `std::complex<double>`-Multiplikation in heißen Schleifen: GCC erzeugt nach jeder Multiplikation eine NaN-Prüfung mit
   Rückfall auf `__muldc3` (sichtbar mit `objdump -dr datei.obj | grep __muldc3`); das verhindert die Vektorisierung. In
   inneren Schleifen reell rechnen und in lokalen Feldern akkumulieren (v0.54: Produkt fast doppelt so schnell, bitgleich);

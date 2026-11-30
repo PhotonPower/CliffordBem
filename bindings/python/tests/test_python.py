@@ -371,13 +371,17 @@ class PyDipole(cb.CustomField):
 
 
 def test_custom_field_identical_to_core():
-    """Python-Welle = PlaneWaveField des Kerns: Projektion, Nahfeld, Kraft und Gradienten bitgleich; ein fields-Aufruf je Stapel."""
+    """Python-Welle = PlaneWaveField des Kerns: Nahfeld, Gradienten und Kraft auf der Parallelflaeche bitgleich, Projektion
+    und Kraft auf der Kugel bis auf Rundung (np.exp und std::exp runden auf macOS an einzelnen Stellen um 1 ULP
+    verschieden); ein fields-Aufruf je Stapel."""
+    def round_equal(a, c):
+        return np.max(np.abs(np.asarray(a) - np.asarray(c))) <= 4 * np.finfo(float).eps * np.max(np.abs(c))
     om, m = 0.5, cb.make_icosphere(4)
     core = cb.PlaneWaveField(WATER, om, Z, X)
     py = CountingField(cb.PythonPlaneWave(WATER, om, Z, X))
     assert py.reference_E2 == core.reference_E2 and np.isclose(py.reference_C, core.reference_C)
     b = py.project(m, WATER)
-    assert py.calls == 1 and np.array_equal(b, core.project(m, WATER))
+    assert py.calls == 1 and round_equal(b, core.project(m, WATER))
     assert np.allclose(b, cb.plane_wave_trace(m, WATER, om, Z, X), atol=1e-14)
     P = cb.ScatteringProblem(m, GOLD, om, outer=WATER)
     r = P.solve_rhs(b, cb.SolveOptions(tol=1e-10))
@@ -392,7 +396,7 @@ def test_custom_field_identical_to_core():
     del P, r, b                                                       # Auswerter haelt Netz, Spuren und Feld selbst
     py.calls = 0
     F_py = cb.force_on_sphere(ev_py, WATER, (0, 0, 0), 1.5)
-    assert py.calls == 1 and np.array_equal(F_py, cb.force_on_sphere(ev_core, WATER, (0, 0, 0), 1.5))
+    assert py.calls == 1 and round_equal(F_py, cb.force_on_sphere(ev_core, WATER, (0, 0, 0), 1.5))
     g_py = cb.fields_with_gradients(ev_py, np.array([[2.0, 0, 0]]), 1e-3)[0]
     g_core = cb.fields_with_gradients(ev_core, np.array([[2.0, 0, 0]]), 1e-3)[0]
     assert py.calls == 2 and np.array_equal(g_py.dE, g_core.dE)
