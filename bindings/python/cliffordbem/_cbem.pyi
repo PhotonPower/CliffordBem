@@ -1903,6 +1903,10 @@ class CurvedLayeredScatteringProblem:
     """
     def __init__(self, geometry: CurvedLayeredGeometry, omega: typing.SupportsFloat | typing.SupportsIndex, hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ...) -> None:
         ...
+    def dipole_field_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        Feldauswerter bei Dipolanregung (Dipol in beliebigem Gebiet)
+        """
     def dipole_near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
         """
         Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)
@@ -1915,9 +1919,17 @@ class CurvedLayeredScatteringProblem:
         """
         rechte Seite aller Flaechen (24 N) und Quellgebiet
         """
+    def emitter_force(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., delta: typing.SupportsFloat | typing.SupportsIndex = 0.001) -> _Vec3Like:
+        """
+        Kraft auf den Emitter (achirales Quellgebiet; nur Streufeld)
+        """
     def exterior_trace(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         """
         Gesamtspur auf exterior_mesh aus den Spuren aller Flaechen (fuer Nahfeld und Kraefte; v0.65)
+        """
+    def field_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], incident: IncidentField, source_region: typing.SupportsInt | typing.SupportsIndex, options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        allgemein: Quelle im Gebiet source_region, b = rechte Seite aller Flaechen
         """
     def locate(self, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> numpy.typing.NDArray[numpy.int32]:
         """
@@ -1937,6 +1949,14 @@ class CurvedLayeredScatteringProblem:
     def near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], incident: typing.Any, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
         """
         dasselbe fuer ein einfallendes Feld aus Python (fields(x) -> (E, H)); b = incident.project(exterior_mesh, exterior_medium)
+        """
+    def plane_wave_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], d: _Vec3Like, p: _CVec3Like, options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat
+        """
+    def radiated_momentum(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., ntheta: typing.SupportsInt | typing.SupportsIndex = 32) -> _Vec3Like:
+        """
+        abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)
         """
     def region_representation(self, region: typing.SupportsInt | typing.SupportsIndex, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> numpy.typing.NDArray[numpy.complex128]:
         """

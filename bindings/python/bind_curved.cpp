@@ -403,6 +403,31 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
                  return r;
              }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
              "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
+        // Kraefte bei beliebiger Anregung (v0.71): Feldauswerter fuer force_on_sphere, force_on_offset, fields_with_gradients
+        .def("plane_wave_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.plane_wave_evaluator(to_trace24(h, P.mesh().size(), "h"), d, p, o); return e;
+             }, "h"_a, "d"_a, "p"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat")
+        .def("dipole_field_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                          const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.dipole_field_evaluator(to_trace24(h, P.mesh().size(), "h"), r0, p, md, o); return e;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter bei Dipolanregung (Dipol in beliebigem Gebiet)")
+        .def("field_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const CArr& b, std::shared_ptr<IncidentField> inc, int src,
+                                   const NearFieldOptions& o) {
+                 PyNearFieldEval e;
+                 e.f = P.field_evaluator(to_trace24(h, P.mesh().size(), "h"), to_trace24(b, P.mesh().size(), "b"), inc, src, o);
+                 return e;
+             }, "h"_a, "b"_a, "incident"_a, "source_region"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "allgemein: Quelle im Gebiet source_region, b = rechte Seite aller Flaechen")
+        .def("emitter_force", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.emitter_force(hv, r0, p, md, delta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (achirales Quellgebiet; nur Streufeld)")
+        .def("radiated_momentum", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int nt) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.radiated_momentum(hv, r0, p, md, nt); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 32, "abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)")
         .def("locate", [](const CurvedLayeredScatteringProblem& P, const RArr& pts) {
                  auto x = to_points(pts);
                  const auto reg = nogil([&] { return P.locate(x); });

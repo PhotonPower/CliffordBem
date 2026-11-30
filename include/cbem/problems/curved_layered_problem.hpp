@@ -129,6 +129,23 @@ public:
     std::vector<NearFieldPoint> dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
                                                   const std::vector<Vec3>& pts, const NearFieldOptions& opt = curved_near_field_options(),
                                                   std::vector<int>* region = nullptr) const;
+    // Kraefte bei beliebiger Anregung (v0.71). Feldauswerter fuer force_on_sphere, force_on_offset (Koerper: exterior_mesh().flat)
+    // und fields_with_gradients; sie halten Kopien von h und b und einen Verweis auf das Problem (muss leben). Im chiralen
+    // Aussenraum rechnen die Kraftfunktionen mit dem Minkowski-Tensor (v0.36).
+    NearFieldEval field_evaluator(const std::vector<cplx>& h, const std::vector<cplx>& b, std::shared_ptr<const IncidentField> inc, int src,
+                                  const NearFieldOptions& opt = curved_near_field_options()) const;
+    NearFieldEval plane_wave_evaluator(const std::vector<cplx>& h, const Vec3& d, const CVec3& p,
+                                       const NearFieldOptions& opt = curved_near_field_options()) const;
+    NearFieldEval dipole_field_evaluator(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{},
+                                         const NearFieldOptions& opt = curved_near_field_options()) const;
+    // Kraft auf den Emitter (nur Streufeld, wie emitter_force der ebenen Elemente), achirales Quellgebiet:
+    //   F_em = 1/2 Re[sum p_j grad E_s,j* + sum m_j grad H_s,j*] - (omega k^3/(12 pi)) Re(p x m*),
+    // Gradienten aus zentralen Differenzen mit Schritt delta. Im chiralen Quellgebiet std::invalid_argument (Dipolkraft im
+    // chiralen Medium offen).
+    Vec3 emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, real delta = 1e-3) const;
+    // abgestrahlter Impuls im Aussenraum: je Helizitaetskanal (k_s/omega) sqrt(eps/mu)/2 int |E_inf|^2 x dOmega (achiral ein Kanal),
+    // Dipol im Aussenraum mit seinem freien Feld. Impulserhaltung: F_Koerper + F_em + Pi = 0 (Emitter im Aussenraum).
+    Vec3 radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 32) const;
     // allgemein (v0.67): Quelle inc im Gebiet src mit der rechten Seite b aller Flaechen (24 N); im Quellgebiet kommt inc dazu und
     // b wird von der Spur auf dessen Seite abgezogen. near_field(h, be, inc, ...) ist der Fall src = 0.
     LayeredResult solve_full(const std::vector<cplx>& b, const SolveOptions& o = {}) const;

@@ -727,6 +727,16 @@ def test_curved_layered():
     Pu = cb.CurvedLayeredScatteringProblem(gu, 0.5)
     Ru = Pu.dipole_rates(Pu.solve_dipole((0, 0, 1.3), pz, options=so).h, (0, 0, 1.3), pz)
     assert abs(Ru.total - 1) < 1e-8 and abs(Ru.radiative - 1) < 1e-8 and abs(Ru.glum - Ru.glum_free) < 1e-4, Ru
+    # Kraefte (v0.71): Auswerter mit force_on_sphere, abgestrahlter Impuls, Emitterkraft im chiralen Gebiet abgelehnt
+    ev = P.plane_wave_evaluator(r.h, Z, X)
+    F = cb.force_on_sphere(ev, P.exterior_medium, (0, 0, 0), 1.5)
+    assert F.shape == (3,) and F[2] > 0                                  # Strahlungsdruck in Einfallsrichtung
+    hd = P.solve_dipole(r0, pz, options=so).h
+    ed = P.dipole_field_evaluator(hd, r0, pz)
+    assert ed(np.array([[0, 0, 2.0]]))["E"].shape == (1, 3)
+    assert P.radiated_momentum(hd, r0, pz).shape == (3,)
+    assert P.emitter_force(hd, r0, pz).shape == (3,)
+    assert raises(ValueError, Pu.emitter_force, Pu.solve_dipole((0, 0, 1.3), pz, options=so).h, (0, 0, 1.3), pz)
 
 
 def test_type_stubs():

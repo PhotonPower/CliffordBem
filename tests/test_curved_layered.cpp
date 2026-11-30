@@ -6,7 +6,8 @@
 // Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66), Dipole in Schichten,
 // im Kern und aussen: gegen tools/mie_dipole.py, neutrale Schale, verlustfreie Kugel, Reziprozitaet (v0.67), Dipol in einer
 // chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69), Raten
-// im chiralen Aussenraum: unsichtbare Kugel, verlustfreie Kugel, Symmetrie, Grenzfall, Reziprozitaet (v0.70).
+// im chiralen Aussenraum: unsichtbare Kugel, verlustfreie Kugel, Symmetrie, Grenzfall, Reziprozitaet (v0.70), Kraefte bei
+// beliebiger Anregung: Feldauswerter, Impulsbilanz mit Emitterkraft und abgestrahltem Impuls (v0.71).
 #include <cmath>
 #include <cstdio>
 
@@ -430,6 +431,61 @@ int main() {
         const double er = std::abs(a12 - a21) / std::abs(a12);
         std::printf("  Reziprozitaet im chiralen Wasser: %.1e\n", er);
         CHECK(er < 1e-3, "Reziprozitaet im chiralen Aussenraum verletzt: %.1e", er);
+    }
+    // 11. Kraefte bei beliebiger Anregung (v0.71). Grenzen vor dem ersten Lauf geschaetzt (ebene Elemente: Impulsbilanz 2-5e-4);
+    //     beim ersten Lauf pruefen und begruenden. (a) ebene Welle: Auswerter gleich dem Weg ueber exterior_trace (v0.65);
+    //     (b) Dipol bei 1,3 vor der Goldkugel in Wasser: F_Koerper (Parallelflaeche 0,1) + F_em + Pi = 0; (c) Dipol in einer
+    //     Glasschale bis 1,2 um den Goldkern: Kraft auf alles in der Kugel r = 1,5 (Koerper und Emitter) = -Pi;
+    //     (d) chirales Wasser, unsichtbare Kugel, linearer Dipol: Pi = 0; emitter_force lehnt ein chirales Quellgebiet ab
+    {
+        const Medium water{1.7689, 1.0, 0.0}, host{1.7689, 1.0, 0.05};
+        const CVec3 pz{0.0, 0.0, 1.0}, pt{1.0, cplx(0, 0.5), 0.3};
+        {
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(4, 1.2), quadratic_icosphere(4)}, {glass, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            const auto r = P.solve_plane_wave(d, px, so);
+            const Vec3 F1 = force_on_sphere(P.plane_wave_evaluator(r.h, d, px), water, Vec3(0, 0, 0), 1.5);
+            const std::vector<cplx> hx = P.exterior_trace(r.h);
+            const Vec3 F2 = force_on_sphere(make_plane_wave_eval_curved(P.exterior_mesh(), hx, water, om, d, px), water, Vec3(0, 0, 0), 1.5);
+            const double e = norm(F1 - F2) / norm(F2);
+            std::printf("  Kraft ebene Welle: Auswerter gegen exterior_trace %.1e\n", e);
+            CHECK(e < 1e-12, "plane_wave_evaluator weicht ab: %.1e", e);
+        }
+        for (int c = 0; c < 2; ++c) {
+            CurvedLayeredGeometry g(water);
+            if (c == 0) add_body(g, quadratic_icosphere(6), gold);
+            else add_layered_body(g, {quadratic_icosphere(6, 1.2), quadratic_icosphere(6)}, {glass, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            const Vec3 x0 = c == 0 ? Vec3(0, 0, 1.3) : Vec3(0, 0, 1.1);
+            const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
+            const NearFieldEval nf = P.dipole_field_evaluator(r.h, x0, pt);
+            const Vec3 Pi = P.radiated_momentum(r.h, x0, pt);
+            if (c == 0) {
+                const Vec3 Fb = force_on_offset(nf, water, P.exterior_mesh().flat, 0.1), Fe = P.emitter_force(r.h, x0, pt);
+                const real sc = std::max(norm(Fb), std::max(norm(Fe), norm(Pi)));
+                const double e = norm(Fb + Fe + Pi) / sc;
+                std::printf("  Impulsbilanz Dipol aussen (720): |F_K + F_em + Pi| / max %.1e (|F_K| %.3e, |F_em| %.3e, |Pi| %.3e)\n", e, norm(Fb), norm(Fe), norm(Pi));
+                CHECK(e < 1e-2, "Impulsbilanz Dipol aussen: %.1e", e);
+            } else {
+                const Vec3 Fs = force_on_sphere(nf, water, Vec3(0, 0, 0), 1.5);
+                const double e = norm(Fs + Pi) / std::max(norm(Fs), norm(Pi));
+                std::printf("  Impulsbilanz Dipol in der Schale (2 x 720): |F_Kugel + Pi| / max %.1e (|Pi| %.3e)\n", e, norm(Pi));
+                CHECK(e < 1e-2, "Impulsbilanz Dipol in der Schale: %.1e", e);
+            }
+        }
+        {
+            CurvedLayeredGeometry g(host); add_body(g, quadratic_icosphere(4), host);
+            CurvedLayeredScatteringProblem P(g, om);
+            const Vec3 x0(0, 0, 1.3);
+            const auto r = P.solve_dipole(x0, pz, CVec3{}, so);
+            const Vec3 Pi = P.radiated_momentum(r.h, x0, pz);
+            const real P0 = 0.5 * om * free_dipole_im(host, om, pz) * 1.33 / om;    // Groessenordnung des Energiestroms mal n/c
+            std::printf("  chirales Wasser, unsichtbare Kugel: |Pi| / (P n) %.1e\n", norm(Pi) / P0);
+            CHECK(norm(Pi) < 1e-6 * P0, "freier linearer Dipol im chiralen Medium hat Rueckstoss: %.1e", norm(Pi) / P0);
+            bool thrown = false;
+            try { P.emitter_force(r.h, x0, pz); } catch (const std::invalid_argument&) { thrown = true; }
+            CHECK(thrown, "emitter_force im chiralen Quellgebiet angenommen");
+        }
     }
     REPORT();
 }

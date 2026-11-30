@@ -433,6 +433,96 @@ DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>
     return R;
 }
 
+NearFieldEval CurvedLayeredScatteringProblem::field_evaluator(const std::vector<cplx>& h, const std::vector<cplx>& b,
+                                                             std::shared_ptr<const IncidentField> inc, int src, const NearFieldOptions& opt) const {
+    if (h.size() != T_->size() || b.size() != T_->size())
+        throw std::invalid_argument("CurvedLayeredScatteringProblem::field_evaluator: Spur und rechte Seite aller Flaechen erwartet");
+    if (!inc) throw std::invalid_argument("CurvedLayeredScatteringProblem::field_evaluator: kein einfallendes Feld");
+    auto hp = std::make_shared<const std::vector<cplx>>(h);
+    auto bp = std::make_shared<const std::vector<cplx>>(b);
+    return [this, hp, bp, inc, src, opt](const std::vector<Vec3>& pts) { return near_field_source(*hp, *bp, *inc, src, pts, opt); };
+}
+
+NearFieldEval CurvedLayeredScatteringProblem::plane_wave_evaluator(const std::vector<cplx>& h, const Vec3& d0, const CVec3& p,
+                                                                  const NearFieldOptions& opt) const {
+    const Vec3 d = d0 / norm(d0);
+    const Medium& ext = exterior_medium();
+    const std::vector<cplx> be = project_plane_wave_curved(exterior_mesh(), plane_wave_incidence(ext, omega_, d, p).k, ext.eps, d, p);
+    std::vector<cplx> b(T_->size(), cplx(0));
+    for (std::size_t l = 0; l < ext_el_.size(); ++l) for (int q = 0; q < 24; ++q) b[24 * ext_el_[l] + q] = be[24 * l + q];
+    return field_evaluator(h, b, std::make_shared<PlaneWaveField>(ext, omega_, d, p), 0, opt);
+}
+
+NearFieldEval CurvedLayeredScatteringProblem::dipole_field_evaluator(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                                                    const NearFieldOptions& opt) const {
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    return field_evaluator(h, b, std::make_shared<DipoleField>(g_.region_medium[src], omega_, r0, p, md), src, opt);
+}
+
+Vec3 CurvedLayeredScatteringProblem::emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) const {
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    const Medium& m = g_.region_medium[src];
+    if (std::abs(m.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem::emitter_force: Dipolkraft im chiralen Medium nicht unterstuetzt");
+    // Streufeld allein: Quelle ZeroField, Dipolspur im Quellgebiet abgezogen
+    const auto g = fields_with_gradients(field_evaluator(h, b, std::make_shared<ZeroField>(), src, NearFieldOptions{}), {r0}, delta);
+    real F[3];
+    for (int i = 0; i < 3; ++i) {
+        cplx s = 0;
+        for (int j = 0; j < 3; ++j) s += p[j] * std::conj(g[0].dE[i][j]) + md[j] * std::conj(g[0].dH[i][j]);
+        F[i] = 0.5 * std::real(s);
+    }
+    const CVec3 mc{std::conj(md[0]), std::conj(md[1]), std::conj(md[2])};
+    const CVec3 pxm = ccross(p, mc);
+    const real c = std::real(omega_ * m.k(omega_) * m.k(omega_) * m.k(omega_)) / (12 * pi);
+    return Vec3(F[0] - c * std::real(pxm[0]), F[1] - c * std::real(pxm[1]), F[2] - c * std::real(pxm[2]));
+}
+
+Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    const Medium& ext = exterior_medium();
+    const bool chiral = std::abs(ext.chi) > 0;
+    std::vector<cplx> he = exterior_trace(h);
+    if (src == 0) { const std::vector<cplx> be = exterior_trace(b); for (std::size_t i = 0; i < he.size(); ++i) he[i] -= be[i]; }
+    const QuadraticMesh& me = exterior_mesh();
+    const cplx sea = std::sqrt(ext.eps), eta = std::sqrt(ext.mu) / std::sqrt(ext.eps);
+    const real Zw = std::real(std::sqrt(ext.eps / ext.mu));
+    std::vector<real> ct, wt; gauss_legendre(ntheta, ct, wt);
+    const int nphi = 2 * ntheta;
+    real Pi[3] = {0, 0, 0};
+    // Kanaele: chiral je Helizitaet s mit P_sigma (sigma = -s) und k_s; achiral ein Kanal, freier Dipol als Summe beider s
+    const int nch = chiral ? 2 : 1;
+    for (int ic = 0; ic < nch; ++ic) {
+        const int s = ic == 0 ? +1 : -1, sigma = chiral ? -s : 0;
+        const cplx ks = chiral ? ext.k(omega_, sigma) : ext.k(omega_);
+        const std::vector<cplx> hs = chiral ? helicity_part(he, sigma) : he;
+        const Multivector Pr = chiral ? Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * sigma)) : Multivector::blade(0, 1.0);
+        const real kw = std::real(ks) / omega_ * 0.5 * Zw;               // Impulsstrom je |E_inf|^2: (k_s/omega) sqrt(eps/mu)/2
+        real acc[3] = {0, 0, 0};
+        CBEM_OMP(omp parallel for schedule(dynamic) reduction(+ : acc[:3]))
+        for (int i = 0; i < ntheta; ++i) {
+            const real st = std::sqrt(std::max(0.0, 1 - ct[i] * ct[i]));
+            for (int j = 0; j < nphi; ++j) {
+                const real ph = 2 * pi * (j + 0.5) / nphi, w = wt[i] * 2 * pi / nphi;
+                const Vec3 xh(st * std::cos(ph), st * std::sin(ph), ct[i]); const CVec3 xc = cvec(xh);
+                const Multivector Ff = Pr * far_field_curved(me, hs, ks, xh);
+                CVec3 E; for (int c = 0; c < 3; ++c) E[c] = Ff.c[kVec[c]] / sea;
+                if (src == 0)
+                    for (int ss : {+1, -1}) {
+                        if (chiral && ss != s) continue;
+                        CVec3 a; for (int c = 0; c < 3; ++c) a[c] = real(ss) * eta * omega_ * p[c] + cplx(0, 1) * omega_ * md[c];
+                        const CVec3 xa = ccross(xc, a), xax = ccross(xa, xc);
+                        const cplx f = ks * std::exp(-cplx(0, 1) * ks * dot(xh, r0)) / (8 * pi);
+                        for (int c = 0; c < 3; ++c) E[c] += f * (real(ss) * xax[c] + cplx(0, 1) * xa[c]);
+                    }
+                real e2 = 0; for (int c = 0; c < 3; ++c) e2 += std::norm(E[c]);
+                acc[0] += w * e2 * xh.x; acc[1] += w * e2 * xh.y; acc[2] += w * e2 * xh.z;
+            }
+        }
+        for (int c = 0; c < 3; ++c) Pi[c] += kw * acc[c];
+    }
+    return Vec3(Pi[0], Pi[1], Pi[2]);
+}
+
 LayeredResult CurvedLayeredScatteringProblem::solve_full(const std::vector<cplx>& b, const SolveOptions& o) const {
     if (b.size() != T_->size()) throw std::invalid_argument("CurvedLayeredScatteringProblem::solve_full: rechte Seite aller Flaechen erwartet");
     LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { T_->apply(x, y); };

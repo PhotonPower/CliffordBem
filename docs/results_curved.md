@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1346,3 +1346,26 @@ Bei der unsichtbaren Kugel trifft das berechnete Fernfeld des freien Dipols das 
 aus `free_dipole_im`, +0,150164). Das bestätigt die Fernfeldformel und die Zuordnung der Kanäle unabhängig voneinander.
 
 **Offen:** Kräfte auf Emitter im chiralen Medium; Dipolraten der ebenen Elemente im chiralen Außenraum.
+
+## Kräfte bei beliebiger Anregung (v0.71)
+
+**Feldauswerter** (`field_evaluator`, `plane_wave_evaluator`, `dipole_field_evaluator`): das Gesamtfeld an beliebigen Punkten
+(`near_field_source`) als `NearFieldEval`. Damit arbeiten `force_on_sphere`, `force_on_offset` (Körper:
+`exterior_mesh().flat`) und `fields_with_gradients` auch bei Dipolanregung und für Emitter in Schichten; im chiralen
+Außenraum mit dem Minkowski-Tensor (v0.36). Die Auswerter halten Kopien von h und b; das Problem muss leben (Python:
+`keep_alive`).
+
+**Kraft auf den Emitter** (`emitter_force`, achirales Quellgebiet): wie bei ebenen Elementen
+F_em = ½Re[Σ p_j ∇E_s,j* + Σ m_j ∇H_s,j*] − (ωk³/12π) Re(p × m*), mit dem Streufeld allein (Dipolspur im Quellgebiet
+abgezogen) und zentralen Differenzen. Ein chirales Quellgebiet wird abgelehnt: Dort fehlt die hergeleitete Dipolkraft.
+
+**Abgestrahlter Impuls** (`radiated_momentum`): je Helizitätskanal (k_s/ω)·√(ε/μ)/2 ∫|E_∞|² x̂ dΩ (achiral ein Kanal),
+mit dem freien Dipol im Außenraum wie in v0.70. Impulserhaltung: F_Körper + F_em + Π = 0; für einen Emitter im Körper ist die
+Kraft auf alles innerhalb einer umschließenden Kugel gleich −Π.
+
+**Prüfung:** `test_curved_layered`, Teil 11 (Auswerter gegen den Weg über `exterior_trace`, Impulsbilanz Dipol außen und
+in der Schale, freier linearer Dipol im chiralen Medium ohne Rückstoß, Ablehnung im chiralen Quellgebiet) und
+`test_python` sind geschrieben, aber noch nicht gelaufen. Die Grenzen der Impulsbilanz (10⁻²) sind vor dem ersten Lauf
+geschätzt; ebene Elemente erreichen 2–5·10⁻⁴.
+
+**Offen:** Dipolkraft im chiralen Medium (lokale Formel herleiten, gegen die Impulsbilanz prüfen).
