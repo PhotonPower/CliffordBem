@@ -24,6 +24,20 @@ als CMake-Paket gesucht, sonst über `python -m pybind11 --cmakedir`. Die Versio
 CMake, Modul und Paket). Die Materialtabellen werden bei der Installation ins Paket kopiert; `cb.DATA_DIR` zeigt auf sie
 (Vorrang: Umgebungsvariable `CBEM_DATA_DIR`, Paket, Quellbaum).
 
+**Typ-Stubs (v0.68).** `cliffordbem/_cbem.pyi` beschreibt alle Klassen und Funktionen des Moduls mit Signaturen,
+Standardwerten und Docstrings; `py.typed` kennzeichnet das Paket als typisiert. Editoren, Jupyter und Typprüfer (mypy,
+pyright) zeigen damit Ergänzungen und erkennen falsche Argumente, z. B. `solve_plane_wave(d="z", ...)`. Vektoren sind
+`_Vec3Like` bzw. `_CVec3Like` (Folge von drei Zahlen oder NumPy-Array). Standardwerte, die sich nicht als Ausdruck schreiben
+lassen (`HMatrixParams(...)`), erscheinen als `...`. Die Datei wird erzeugt, nicht von Hand geändert:
+
+```bash
+pip install pybind11-stubgen
+PYTHONPATH=build/python python3 tools/make_stubs.py            # nach jeder Änderung der Anbindung, dann einchecken
+PYTHONPATH=build/python python3 tools/make_stubs.py --check    # Ausgang 1, wenn veraltet
+```
+
+`test_type_stubs` prüft, dass jeder öffentliche Name des Moduls und jede Methode seiner Klassen im Stub steht.
+
 ## Schnellstart
 
 ```python
@@ -204,8 +218,9 @@ Die von Hand zusammengesetzte T₁ stimmt mit dem Operator des Kerns auf allen S
 | `test_curved_elements` | gekrümmte Elemente: Geometrie O(h⁴), eigene Projektion der Kantenmitten, ebene Gegenprobe, Kugel gegen Mie, Plemelj, Fehler, Lebensdauer |
 | `test_gmsh_second_order` | echte Gmsh-Datei zweiter Ordnung, Mitten auf der CAD-Kugel, gleiche Ecken wie `read_gmsh`, Rundreise, Ablehnung erster Ordnung |
 | `test_threads_release_gil` | zwei Lösungen parallel in Python-Threads, gleiche Ergebnisse, GIL frei während der Rechnung |
+| `test_type_stubs` | `_cbem.pyi` und `py.typed` im Paket, gültiges Python, jeder öffentliche Name und jede Methode der Klassen enthalten (v0.68) |
 
-21 Tests, Laufzeit etwa zwei Minuten auf einem Kern.
+23 Tests, Laufzeit etwa zwei Minuten auf einem Kern.
 
 ## Grenzen
 

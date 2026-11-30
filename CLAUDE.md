@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.67** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.68** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -112,7 +112,9 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 - **Bestehende Pfade nicht verändern:** Neue Diskretisierungen kamen als zusätzliche Klassen; der konstante Pfad blieb
   Operation für Operation gleich (Regressionswerte, z. B. `test_scattering` 0,20291).
 - Python-Anbindung: `keep_alive` für Objekte mit Referenzmembern, GIL freigeben (`nogil`, `call_guard`), Vektor-Member als
-  Kopien zurückgeben (Referenzen werden nach Reallokation ungültig), Spuren/Punkte als NumPy-Arrays.
+  Kopien zurückgeben (Referenzen werden nach Reallokation ungültig), Spuren/Punkte als NumPy-Arrays. Nach jeder Änderung
+  der Anbindung die Typ-Stubs neu erzeugen und einchecken: `PYTHONPATH=build/python python3 tools/make_stubs.py` (braucht
+  `pip install pybind11-stubgen`; `test_type_stubs` schlägt sonst fehl).
 
 ## Stolperfallen aus der bisherigen Arbeit
 
@@ -168,7 +170,7 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
    Dipole in chiralen Gebieten (Dipole in Schichten seit v0.67), Felder in Schichten für ebene Elemente, Dünnschicht-Näherung/Zweitor
    auf gekrümmten Elementen.
-4. Typ-Stubs (`.pyi`) für die Python-Anbindung; Wheels für weitere Plattformen.
+4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
 5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
    Spitzen im C++-Kern, Substrate, parallele Tests auf Mehrkernrechnern, Stabilität der Dünnschicht-Näherung für d ≳ h.
 

@@ -717,6 +717,39 @@ def test_curved_layered():
     assert raises(ValueError, cb.CurvedLayeredScatteringProblem(gc, 0.5).dipole_rhs, r0, pz)
 
 
+def test_type_stubs():
+    """Typ-Stubs (v0.68): _cbem.pyi neben dem Modul, gueltiges Python, jeder oeffentliche Name des Moduls und jede Methode
+    der Klassen darin (sonst veraltet: tools/make_stubs.py ausfuehren), py.typed vorhanden."""
+    import ast
+    pkg = os.path.dirname(cb.__file__)
+    path = os.path.join(pkg, "_cbem.pyi")
+    assert os.path.exists(path) and os.path.exists(os.path.join(pkg, "py.typed")), pkg
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    top, members = set(), {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            top.add(node.name)
+            members[node.name] = {n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))} | \
+                                 {t.id for n in node.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+                                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            top.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(t, ast.Name):
+                    top.add(t.id)
+    names = {n for n in dir(cb._cbem) if not n.startswith("_")}
+    missing = sorted(names - top)
+    assert not missing, "Stub veraltet (tools/make_stubs.py): fehlt " + ", ".join(missing)
+    for cls, mem in members.items():
+        obj = getattr(cb._cbem, cls, None)
+        if obj is None or not isinstance(obj, type):
+            continue
+        public = {n for n, v in vars(obj).items() if not n.startswith("_")}
+        miss = sorted(public - mem)
+        assert not miss, f"Stub veraltet (tools/make_stubs.py): {cls} ohne " + ", ".join(miss)
+
+
 def test_gmsh_second_order():
     """Gmsh-Netze zweiter Ordnung: echte Gmsh-Datei (CAD-Kugel), Kantenmitten auf der Kugel, gleiche Ecken wie read_gmsh,
     Rundreise, Ablehnung erster Ordnung."""

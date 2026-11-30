@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CliffordBem VERSION 0.67.0 LANGUAGES CXX)
+project(CliffordBem VERSION 0.68.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -159,7 +159,9 @@ if(CBEM_BUILD_PYTHON)
                                            CBEM_SOURCE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/materials")
   set(CBEM_PY_DIR ${CMAKE_BINARY_DIR}/python/cliffordbem)
   set_target_properties(_cbem PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$<1:${CBEM_PY_DIR}>")   # ohne Unterverzeichnis je Konfiguration
-  file(GLOB _cbem_py_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/cliffordbem/*.py)
+  # Python-Dateien, Typ-Stubs des Moduls (tools/make_stubs.py) und die Markierung py.typed (v0.68)
+  file(GLOB _cbem_py_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/cliffordbem/*.py
+       ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/cliffordbem/*.pyi ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/cliffordbem/py.typed)
   foreach(_f ${_cbem_py_files})
     get_filename_component(_n ${_f} NAME)
     configure_file(${_f} ${CBEM_PY_DIR}/${_n} COPYONLY)
