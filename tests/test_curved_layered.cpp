@@ -2,7 +2,8 @@
 // CurvedScatteringProblem ohne Schicht (ein und zwei Koerper), Goldkern mit Glasschale (dick, duenn, Doppelschale) gegen
 // Aden-Kerker (tools/mie_coated.py), optisches Theorem, chirale Schale gegen tools/mie_chiral_layered.py und
 // Spiegelsymmetrie, Nahquadratur ueber eine duenne Schicht und im Nahfeld gegen eine verschaerfte Referenz (v0.63), Nahfeld
-// und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65).
+// und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65), Felder in
+// Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66).
 #include <cmath>
 #include <cstdio>
 
@@ -190,6 +191,82 @@ int main() {
         for (int i = 0; i < 3; ++i) e2 = std::max(e2, std::abs(f2[i].enhancement / f3[i].enhancement - 1));
         std::printf("  zwei Koerper ohne Schicht: Nahfeld gegen CurvedScatteringProblem %.1e\n", e2);
         CHECK(e2 < 1e-9, "Nahfeld zweier Koerper weicht von CurvedScatteringProblem ab: %.1e", e2);
+    }
+    // 7. Felder in Kernen und Schichten (v0.66)
+    {
+        const Medium water{1.7689, 1.0, 0.0};
+        const CVec3 pc = circular_polarization(d, +1);
+        // (a) homogene Goldkugel in Wasser innen gegen Mie (tools/mie_nearfield.py, fields_inside), 320 und 720 Elemente
+        const std::vector<Vec3> xin{Vec3(0.5, 0, 0), Vec3(0, 0, -0.7), Vec3(0.3, 0.4, 0.6), Vec3(0.85, 0, 0), Vec3(1.4, 0, 0)};
+        const real e2i[4] = {0.816140202, 1.184662189, 1.118201859, 1.210835071}, ci[4] = {0.407762819, 0.238200942, 0.710829529, 0.501992467};
+        double wi[2] = {0, 0}; int idx = 0;
+        for (int n : {4, 6}) {
+            CurvedLayeredGeometry g(water); add_body(g, quadratic_icosphere(n), gold);
+            CurvedLayeredScatteringProblem P(g, om);
+            const auto r = P.solve_plane_wave(d, pc, so);
+            std::vector<int> reg;
+            const auto f = P.near_field(r.h, d, pc, xin, curved_near_field_options(), &reg);
+            for (int i = 0; i < 4; ++i) {
+                wi[idx] = std::max(wi[idx], std::max(std::abs(f[i].enhancement / e2i[i] - 1), std::abs(f[i].chirality / ci[i] - 1)));
+                CHECK(reg[i] == 1 && !f[i].inside && !f[i].too_close, "Innenpunkt %d: Gebiet %d", i, reg[i]);
+            }
+            const auto fe = exterior_near_field_curved(P.exterior_mesh(), P.exterior_trace(r.h), water, om, d, pc, {xin[4]});
+            CHECK(reg[4] == 0 && f[4].E[0] == fe[0].E[0] && f[4].H[2] == fe[0].H[2], "Aussenpunkt nicht wie exterior_near_field_curved");
+            std::printf("  Goldkugel innen gegen Mie, %zu Elemente: |E|^2, C %.3f %%\n", P.exterior_mesh().size(), 100 * wi[idx]);
+            ++idx;
+        }
+        CHECK(wi[0] < 0.01 && wi[1] < 0.003, "Feld in der Goldkugel weicht von Mie ab: %.2e / %.2e", wi[0], wi[1]);
+        CHECK(wi[0] / wi[1] > 3.0, "Feld in der Goldkugel konvergiert nicht schneller als O(h^2): Faktor %.2f", wi[0] / wi[1]);
+        // (b) Stetigkeit von E_t und H_t an beiden Grenzflaechen (Kern 1, Schale bis 1,2; Glas und chirales Glas, 2 x 720), Werte
+        //     aus den Abstaenden delta = 0,02 und 2 delta auf die Flaeche extrapoliert (ohne Extrapolation 2-4e-2). Direkt an der
+        //     Flaeche konvergiert das Feld nur wie der lokale Dichtefehler O(h^2) (Goldflaeche 320 -> 720: 8,4e-3 -> 4,3e-3), weiter
+        //     weg wie O(h^4); unabhaengig von delta zwischen 0,04 und 0,01. (c) Nullfeld der inneren Gebiete
+        const Medium chiral_glass{2.25, 1.0, 0.1};
+        const Vec3 dirs[3] = {Vec3(0.48, 0.6, 0.64), Vec3(-0.8, 0.0, 0.6), Vec3(0.0, -1.0, 0.0)};
+        for (const Medium& shell : {glass, chiral_glass}) {
+            const int n = 6;
+            CurvedLayeredGeometry g(water); const auto ids = add_layered_body(g, {quadratic_icosphere(n, 1.2), quadratic_icosphere(n)}, {shell, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            const auto r = P.solve_plane_wave(d, pc, so);
+            const real del = 0.02;
+            double wE = 0, wH = 0;
+            for (real R : {1.2, 1.0}) {
+                std::vector<Vec3> x;
+                for (const Vec3& e : dirs) { const Vec3 u = e / norm(e); for (real s : {-2.0, -1.0, 1.0, 2.0}) x.push_back(u * (R + s * del)); }
+                std::vector<int> reg;
+                const auto f = P.near_field(r.h, d, pc, x, curved_near_field_options(), &reg);
+                for (int j = 0; j < 3; ++j) {
+                    const Vec3 u = dirs[j] / norm(dirs[j]);
+                    for (const NearFieldPoint* q = &f[4 * j]; q < &f[4 * j] + 4; ++q) CHECK(!q->too_close, "Stetigkeitspunkt zu nah markiert");
+                    CHECK(reg[4 * j] != reg[4 * j + 3], "Punkte beiderseits der Flaeche im selben Gebiet");
+                    auto tang = [&](const CVec3& v) { const cplx vn = v[0] * u.x + v[1] * u.y + v[2] * u.z; return CVec3{v[0] - vn * u.x, v[1] - vn * u.y, v[2] - vn * u.z}; };
+                    auto extra = [&](const CVec3& a1, const CVec3& a2) { CVec3 o; for (int c = 0; c < 3; ++c) o[c] = 2.0 * a1[c] - a2[c]; return o; };
+                    const CVec3 Ein = tang(extra(f[4 * j + 1].E, f[4 * j].E)), Eout = tang(extra(f[4 * j + 2].E, f[4 * j + 3].E));
+                    const CVec3 Hin = tang(extra(f[4 * j + 1].H, f[4 * j].H)), Hout = tang(extra(f[4 * j + 2].H, f[4 * j + 3].H));
+                    real dE = 0, nE = 0, dH = 0, nH = 0;
+                    for (int c = 0; c < 3; ++c) {
+                        dE += std::norm(Ein[c] - Eout[c]); nE += std::norm(f[4 * j + 2].E[c]);
+                        dH += std::norm(Hin[c] - Hout[c]); nH += std::norm(f[4 * j + 2].H[c]);
+                    }
+                    wE = std::max(wE, std::sqrt(dE / nE)); wH = std::max(wH, std::sqrt(dH / nH));
+                }
+            }
+            // Nullfeld: Schale (ids[0]) an Punkten im Kern und aussen, Kern (ids[1]) in der Schale und aussen, gegen die Feldgroesse
+            const std::vector<Vec3> xs{Vec3(0.5, 0, 0), Vec3(0, 0.3, -0.6), Vec3(0, 0, 1.6), Vec3(1.7, 0.2, 0)}, xc{Vec3(0, 0, 1.1), Vec3(-1.1, 0, 0), Vec3(0, 0, 1.6)};
+            auto mag = [](const std::vector<Multivector>& F) { real m = 0; for (const auto& v : F) for (int c = 0; c < 8; ++c) m = std::max(m, std::abs(v.c[c])); return m; };
+            const real ref = std::max(mag(P.region_representation(ids[0], r.h, {Vec3(0, 0, 1.1), Vec3(1.1, 0, 0)})),
+                                      mag(P.region_representation(ids[1], r.h, {Vec3(0.5, 0, 0), Vec3(0, 0, 0.6)})));
+            const real nul = std::max(mag(P.region_representation(ids[0], r.h, xs)), mag(P.region_representation(ids[1], r.h, xc))) / ref;
+            std::printf("  Kern-Schale (%s, 2 x %zu): Stetigkeit E_t %.1e, H_t %.1e; Nullfeld %.1e\n", shell.chi == 0.0 ? "Glas" : "chiral",
+                        P.exterior_mesh().size(), wE, wH, nul);
+            CHECK(wE < 1e-2 && wH < 1e-2, "Felder an den Grenzflaechen unstetig: E_t %.1e, H_t %.1e", wE, wH);
+            CHECK(nul < 1e-3, "Darstellung eines Gebiets verschwindet ausserhalb nicht: %.1e", nul);
+        }
+        bool thrown = false;
+        try { CurvedLayeredGeometry g(water); add_body(g, quadratic_icosphere(2), gold);
+              CurvedLayeredScatteringProblem(g, om).region_representation(0, std::vector<cplx>(24 * 80), {Vec3(0, 0, 0)}); }
+        catch (const std::invalid_argument&) { thrown = true; }
+        CHECK(thrown, "region_representation des Aussenraums angenommen");
     }
     REPORT();
 }

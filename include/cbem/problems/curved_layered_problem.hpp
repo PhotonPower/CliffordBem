@@ -20,6 +20,7 @@
 #include "cbem/operators/chiral_cauchy_operator.hpp"
 #include "cbem/operators/curved_operators.hpp"
 #include "cbem/problems/layered_problem.hpp"
+#include "cbem/sources/curved_near_field.hpp"
 
 namespace cbem {
 
@@ -87,6 +88,26 @@ public:
     const QuadraticMesh& exterior_mesh() const { return *region_mesh_[0]; }
     std::vector<cplx> exterior_trace(const std::vector<cplx>& h) const;
     const Medium& exterior_medium() const { return g_.region_medium[0]; }
+    // Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten (v0.66). Jeder Punkt wird dem Gebiet zugeordnet, in dem er
+    // liegt (innerste umschliessende Flaeche, Windungszahl am Sehnennetz); das Feld eines inneren Gebiets R ist die
+    // Cauchy-Darstellung aus den Spuren auf seinem Rand mit dem Medium von R (chiral je Helizitaet mit k_pm):
+    //   F(x) = sum_s int_s Phi_kR(x - y) nu(y) u_s(y) dS,   nu = n an Flaechen in R (u = h), nu = -n an Flaechen um R (u = J_G h);
+    // im Aussenraum wie exterior_near_field_curved mit dem einfallenden Feld (be = dessen Spur auf exterior_mesh()). inside ist
+    // immer false; too_close markiert Punkte naeher als 2 % der Elementgroesse oder als die Woelbung an irgendeiner Flaeche
+    // (dort ist auch die Zuordnung zum Gebiet unsicher). enhancement und chirality beziehen sich auf das einfallende Feld.
+    // region: Gebiet je Punkt (0 = Aussenraum). H-Matrix je Gebiet ab opt.hmatrix_min_points Punkten.
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                           const std::vector<Vec3>& pts, const NearFieldOptions& opt = curved_near_field_options(),
+                                           std::vector<int>* region = nullptr) const;
+    // ebene Welle (d, p) wie solve_plane_wave
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const Vec3& d, const CVec3& p, const std::vector<Vec3>& pts,
+                                           const NearFieldOptions& opt = curved_near_field_options(), std::vector<int>* region = nullptr) const;
+    // Cauchy-Darstellung des inneren Gebiets r >= 1 an beliebigen Punkten (Multivektor F = sqrt(eps) E + I sqrt(mu) H): in r das
+    // Feld, ausserhalb von r null bis auf den Diskretisierungsfehler (Nullfeld; Pruefung von Spuren und Vorzeichen)
+    std::vector<Multivector> region_representation(int r, const std::vector<cplx>& h, const std::vector<Vec3>& pts,
+                                                   const NearFieldOptions& opt = curved_near_field_options()) const;
+    // Gebiet je Punkt (innerste umschliessende Flaeche am Sehnennetz; 0 = Aussenraum)
+    std::vector<int> locate(const std::vector<Vec3>& pts) const;
     const QuadraticMesh& mesh() const { return all_; }                 // alle Flaechen (globale Nummerierung)
     std::size_t surface_begin(std::size_t s) const { return begin_[s]; }
     const CurvedLayeredTransmissionOperator& T() const { return *T_; }
@@ -105,6 +126,9 @@ private:
     std::vector<std::unique_ptr<ChiralCauchyOperator>> chops_;
     std::unique_ptr<CurvedLayeredTransmissionOperator> T_;
     std::vector<std::size_t> ext_el_;           // globale Elemente am Aussenraum (in der Reihenfolge von region_mesh_[0])
+    std::vector<int> region_pos_;               // Gebiet -> Index in region_mesh_ (-1: unbenutzt)
+    std::vector<std::vector<std::size_t>> region_el_;   // je region_mesh_: globaler Elementindex je lokalem Element
+    std::vector<std::vector<char>> region_inner_;       // je region_mesh_: 1, wenn das Gebiet innen an der Flaeche liegt
 };
 
 }  // namespace cbem

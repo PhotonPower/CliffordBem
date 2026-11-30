@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1190,3 +1190,43 @@ Projektion der ebenen Welle gleich `solve_plane_wave` (1,6·10⁻¹⁵), zwei K�
 
 **Offen:** Felder in Kernen und Schichten (Cauchy-Integrale der Spuren auf dem Rand des jeweiligen Gebiets mit dessen Medium;
 es fehlt auch eine Referenz, `tools/mie_nearfield.py` rechnet nur außen), Dipole in Schichten.
+
+## Felder in Kernen und Schichten (v0.66)
+
+`CurvedLayeredScatteringProblem::near_field` liefert das Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten.
+Jeder Punkt wird dem Gebiet zugeordnet, in dem er liegt: der innersten umschließenden Fläche, bestimmt über die Windungszahl
+am Sehnennetz (`locate`). Das Feld eines inneren Gebiets R ist die Cauchy-Darstellung aus den Spuren auf seinem Rand, mit
+dem Medium von R und im chiralen Fall je Helizität mit k_±:
+
+  F(x) = Σ_s ∫_s Φ_{k_R}(x − y) ν(y) u_s(y) dS_y,
+
+mit ν = n und u = h an Flächen in R, ν = −n und u = J_G h an Flächen um R. Für den Außenraum ist das die bisherige Formel
+mit dem einfallenden Feld (v0.65). `region_representation(r, h, x)` gibt die Darstellung eines Gebiets an beliebigen Punkten.
+Außerhalb von R muss sie verschwinden (Nullfeld); das prüft Spuren und Vorzeichen unabhängig von einer Referenz.
+
+**Referenz:** `tools/mie_nearfield.py` rechnet seit v0.66 auch innerhalb einer homogenen Kugel (`fields_inside`;
+Bohren-Huffman c_n, d_n). Selbsttests: Eine Kugel aus dem Außenmedium hat innen die ebene Welle (2·10⁻¹⁵); an der
+Goldkugel sind E_t, H_t und εE_n zwischen innen und außen stetig (bis 3·10⁻⁹ bei ±10⁻⁹ Abstand). Für geschichtete Kugeln
+gibt es innen keine Referenz; dort prüfen die Stetigkeit an den Grenzflächen und das Nullfeld.
+
+**Prüfung** (`test_curved_layered`, Teil 7; Wasser, ωa = 0,5, zirkular):
+
+| Fall | 320 Elemente je Fläche | 720 Elemente je Fläche |
+|---|---:|---:|
+| Goldkugel innen gegen Mie, \|E\|² und C an 4 Punkten (r = 0,5 … 0,85) | 0,190 % | 0,040 % |
+| Kern-Schale (Glas), Stetigkeit E_t / H_t, größte Abweichung | 1,0·10⁻² / 1,7·10⁻³ | 4,3·10⁻³ / 1,4·10⁻³ |
+| Kern-Schale (chirales Glas, χ = 0,1), Stetigkeit E_t / H_t | | 4,3·10⁻³ / 1,5·10⁻³ |
+| Nullfeld der inneren Gebiete, bezogen auf das Feld darin (Glas / chiral) | | 8,9·10⁻⁵ / 8,9·10⁻⁵ |
+
+Innen konvergiert das Feld wie außen etwa mit O(h⁴) (Faktor 4,75). Die Stetigkeit wird an der Fläche aus den Abständen
+δ = 0,02 und 2δ extrapoliert; ohne Extrapolation läge sie bei 2–4·10⁻². Die Abweichung hängt zwischen δ = 0,04 und 0,01
+kaum von δ ab und fällt von 320 auf 720 Elemente an der Goldfläche um den Faktor 1,95 (O(h²): 2,25). Direkt an der Fläche
+konvergiert das Feld also wie der lokale Fehler der linearen Dichten; erst in einigen Elementgrößen Abstand gilt O(h⁴).
+Punkte näher als die Wölbung der Elemente (bei 320 Elementen etwa 0,02) werden als zu nah markiert; dort ist auch die
+Zuordnung zum Gebiet unsicher.
+
+Python: `near_field` (ebene Welle, Kernfeld oder Feld aus Python; das Python-Feld kommt nur im Außenraum dazu), dict mit
+`region`; `region_representation`, `locate`.
+
+**Offen:** dasselbe für ebene Elemente (`LayeredScatteringProblem`), Dipole in Schichten (Quelle in einem inneren Gebiet:
+rechte Seite auf dessen Rand, Feld der Quelle im Gebiet dazu).

@@ -687,6 +687,20 @@ def test_curved_layered():
     rr = P.solve_rhs(b, options=so)
     assert np.abs(rr.h - r.h).max() < 1e-12 * np.abs(r.h).max() and rr.sigma_ext == 0
     assert raises(ValueError, P.solve_rhs, r.h)
+    # Felder in Kernen und Schichten (v0.66): Gebiete, Aussenpunkt wie exterior_near_field_curved, Kernfeld = Python-Feld
+    x = np.array([[2.0, 0, 0], [0, 0, 1.1], [0.3, 0, 0]])
+    assert list(P.locate(x)) == [0, 1, 2]
+    n = P.near_field(r.h, Z, X, x)
+    assert list(n["region"]) == [0, 1, 2] and not n["inside"].any()
+    assert np.allclose(n["E"][0], f["E"][0], rtol=1e-14, atol=0)
+    om = 0.5
+    npy = P.near_field(r.h, b, cb.PythonPlaneWave(P.exterior_medium, om, Z, X), x)
+    nc = P.near_field(r.h, b, cb.PlaneWaveField(P.exterior_medium, om, Z, X), x)
+    assert np.allclose(npy["E"], nc["E"], rtol=1e-13, atol=0) and np.allclose(npy["enhancement"], nc["enhancement"], rtol=1e-13)
+    assert np.array_equal(npy["E"][1:], nc["E"][1:])                   # innen ohne einfallendes Feld
+    F = P.region_representation(2, r.h, x)
+    assert F.shape == (3, 8) and np.abs(F[2]).max() > 100 * np.abs(F[0]).max()   # Kern: Feld im Kern, ausserhalb (fast) null
+    assert raises(ValueError, P.region_representation, 0, r.h, x)
 
 
 def test_gmsh_second_order():

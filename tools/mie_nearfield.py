@@ -7,7 +7,12 @@ Entwicklung mit ihren Koeffizienten a_n, b_n (tools/mie_coated.py):
   E_n = i^n (2n+1) / (n (n+1)); (3) = spharische Hankelfunktion h_n^(1). H in der Normierung des Kerns (F = sqrt(eps) E + I H,
   ebene Welle H = sqrt(eps) d x E). y-Polarisation durch Drehung um 90 Grad um z; zirkular p = x + i s y (wie
   circular_polarization im Kern).
-Aufruf: python3 tools/mie_nearfield.py   (Selbsttest: das einfallende Feld aus der Entwicklung ist die ebene Welle)
+Innen (homogene Kugel, v0.66; Bohren-Huffman 4.40, 4.52, mu = 1, m = k1/k):
+  E_1 = sum E_n (c_n M_o1n^(1) - i d_n N_e1n^(1)),    H_1 = -(k1/omega) sum E_n (d_n M_e1n^(1) + i c_n N_o1n^(1)),
+  mit j_n(k1 r) und c_n = [j(x) xh'(x) - h(x) xj'(x)] / [j(mx) xh'(x) - h(x) (mx j(mx))'],
+                    d_n = m [j(x) xh'(x) - h(x) xj'(x)] / [m^2 j(mx) xh'(x) - h(x) (mx j(mx))'].
+Aufruf: python3 tools/mie_nearfield.py   (Selbsttests: das einfallende Feld aus der Entwicklung ist die ebene Welle; eine Kugel
+aus dem Aussenmedium hat innen die ebene Welle)
 """
 import os, sys
 import numpy as np
@@ -53,6 +58,38 @@ def fields_xpol(om, radii, eps, eps2, x, total=True, nmax=None):
     return R @ E, R @ H
 
 
+def fields_inside_xpol(om, a, eps1, eps2, x, nmax=None):
+    """E, H (kartesisch) am Punkt x innerhalb einer homogenen Kugel (Radius a, eps1) fuer x-polarisierten Einfall entlang z."""
+    k = om * np.sqrt(complex(eps2)); k1 = om * np.sqrt(complex(eps1)); m = k1 / k; xx = k * a
+    if nmax is None: nmax = int(abs(xx) + 4 * abs(xx) ** (1 / 3) + 12)
+    n = np.arange(1, nmax + 1)
+    j = spherical_jn(n, xx); dj = spherical_jn(n, xx, True); h = j + 1j * spherical_yn(n, xx); dh = dj + 1j * spherical_yn(n, xx, True)
+    jm = spherical_jn(n, m * xx); djm = spherical_jn(n, m * xx, True)
+    xj_ = j + xx * dj; xh_ = h + xx * dh; mxj_ = jm + m * xx * djm           # Ableitungen von x j(x), x h(x), mx j(mx) nach x bzw. mx
+    num = j * xh_ - h * xj_
+    c = num / (jm * xh_ - h * mxj_); d = m * num / (m * m * jm * xh_ - h * mxj_)
+    r = np.linalg.norm(x); th = np.arccos(np.clip(x[2] / r, -1, 1)) if r > 0 else 0.0; ph = np.arctan2(x[1], x[0]); rho = k1 * r
+    pi_, tau = _pi_tau(nmax, np.cos(th))
+    E = np.zeros(3, complex); H = np.zeros(3, complex)
+    for i, nn in enumerate(n):
+        En = 1j ** nn * (2 * nn + 1) / (nn * (nn + 1))
+        z = spherical_jn(nn, rho); dz = spherical_jn(nn, rho, True)
+        Mo, Me, No, Ne = _vsh(nn, z, (z + rho * dz) / rho, rho, th, ph, pi_[nn], tau[nn])
+        E += En * (c[i] * Mo - 1j * d[i] * Ne); H += -(k1 / om) * En * (d[i] * Me + 1j * c[i] * No)
+    st, ct, sp, cp = np.sin(th), np.cos(th), np.sin(ph), np.cos(ph)
+    R = np.array([[st * cp, ct * cp, -sp], [st * sp, ct * sp, cp], [ct, -st, 0]])
+    return R @ E, R @ H
+
+
+def fields_inside(om, a, eps1, eps2, x, s=0):
+    """wie fields, innerhalb einer homogenen Kugel; s = 0: x-Polarisation, s = +-1: zirkular."""
+    Ex, Hx = fields_inside_xpol(om, a, eps1, eps2, x)
+    if s == 0: return Ex, Hx
+    Rz = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    Ey, Hy = fields_inside_xpol(om, a, eps1, eps2, Rz.T @ x); Ey, Hy = Rz @ Ey, Rz @ Hy
+    return Ex + 1j * s * Ey, Hx + 1j * s * Hy
+
+
 def fields(om, radii, eps, eps2, x, s=0, total=True):
     """s = 0: x-Polarisation; s = +-1: zirkular p = x + i s y."""
     Ex, Hx = fields_xpol(om, radii, eps, eps2, x, total)
@@ -69,5 +106,15 @@ if __name__ == "__main__":
     E, H = fields(om, [1.0], [eps2], eps2, x, s=+1)
     Ew = np.array([1, 1j, 0]) * np.exp(1j * k * x[2]); Hw = np.sqrt(eps2) * np.cross([0, 0, 1], [1, 1j, 0]) * np.exp(1j * k * x[2])
     print("ebene Welle aus der Entwicklung: |E - E_w| = %.1e, |H - H_w| = %.1e" % (np.linalg.norm(E - Ew), np.linalg.norm(H - Hw)))
+    E, H = fields_inside(om, 1.0, eps2, eps2, np.array([0.3, -0.2, 0.5]), s=+1)
+    xi = np.array([0.3, -0.2, 0.5])
+    Ew = np.array([1, 1j, 0]) * np.exp(1j * k * xi[2]); Hw = np.sqrt(eps2) * np.cross([0, 0, 1], [1, 1j, 0]) * np.exp(1j * k * xi[2])
+    print("innen, Kugel aus dem Aussenmedium: |E - E_w| = %.1e, |H - H_w| = %.1e" % (np.linalg.norm(E - Ew), np.linalg.norm(H - Hw)))
+    # Stetigkeit von E_t, H_t und eps E_n an der Oberflaeche einer Goldkugel in Wasser
+    xs = np.array([0.48, 0.6, 0.64]); xs = xs / np.linalg.norm(xs); nrm = xs
+    Ei, Hi = fields_inside(om, 1.0, -11 + 1.2j, eps2, xs * (1 - 1e-9), s=+1); Eo, Ho = fields(om, [1.0], [-11 + 1.2j], eps2, xs * (1 + 1e-9), s=+1)
+    t = lambda v: v - nrm * np.dot(nrm, v)
+    print("Stetigkeit an der Goldkugel: E_t %.1e, H_t %.1e, eps E_n %.1e" % (np.linalg.norm(t(Ei) - t(Eo)) / np.linalg.norm(Eo),
+          np.linalg.norm(t(Hi) - t(Ho)) / np.linalg.norm(Ho), abs((-11 + 1.2j) * np.dot(nrm, Ei) - eps2 * np.dot(nrm, Eo)) / np.linalg.norm(Eo)))
     E, H = fields(1.0, [1.0], [-2 + 0.3j], 1.0, np.array([0.0, 0.0, 1.5]), s=+1)
     print("Goldaehnliche Kugel, Punkt (0, 0, 1.5): |E|^2 =", np.sum(abs(E) ** 2) / 2)
