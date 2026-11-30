@@ -5,9 +5,7 @@ Projekts entstanden sind. Diese Datei liegt im Repository im Wurzelverzeichnis (
 `v0.75-chirale-duennschicht`. Lies sie ganz, bevor du etwas anlegst oder startest. Sie ist in sich vollständig; außer ihr
 brauchst du nur das Repository und seine `CLAUDE.md`.
 
-Der Server steht hinter einer Firewall. Prüfe zuerst, ob du GitHub erreichst (`git fetch origin`, `gh auth status`), und
-richte dich nach Abschnitt 7.2, falls Push oder Pull Request nicht möglich sind. Pakete aus dem Netz (pip) gehen
-vielleicht ebenfalls nicht; dann nimm, was installiert ist, und vermerke, was fehlte.
+Du hast Zugriff auf GitHub (`git`, `gh`). Prüfe zu Beginn `gh auth status`.
 
 ---
 
@@ -311,8 +309,6 @@ Commit: `Messung: Loesen gekruemmter Elemente` (Prototyp und Doku).
 
 ## 7. Phase E: Abschluss
 
-### 7.1 Mit Zugang zu GitHub
-
 ```bash
 git push origin v0.75-chirale-duennschicht
 gh pr create --base main --head v0.75-chirale-duennschicht \
@@ -329,22 +325,6 @@ Die PR-Beschreibung (`pr.md`) enthält:
 
 **Nicht mergen.** Das macht der Nutzer.
 
-### 7.2 Ohne Zugang zu GitHub (Firewall)
-
-Committe alles wie beschrieben auf den lokalen Branch und gib die Arbeit als Bündel weiter:
-
-```bash
-git bundle create cbem-server-$(date +%Y%m%d).bundle origin/v0.75-chirale-duennschicht..v0.75-chirale-duennschicht
-git bundle verify cbem-server-*.bundle
-```
-
-Lege außerdem `pr.md` (PR-Beschreibung wie oben) und die Messprotokolle (`ctest.log`, Ausgaben von `point_aca_build` und
-`solve_profile`) daneben und nenne im Bericht die Pfade. Der Nutzer spielt das Bündel auf seinem Rechner ein
-(`git fetch <bündel> v0.75-chirale-duennschicht`), pusht und öffnet den PR.
-
-Fehlt `origin/v0.75-chirale-duennschicht` lokal, etwa weil das Repository als Kopie kam, nimm `ad41581` als Untergrenze:
-`git bundle create … ad41581..v0.75-chirale-duennschicht`.
-
 ---
 
 ## 8. Bericht an den Nutzer
@@ -357,7 +337,7 @@ Kurz, mit Zahlen, in dieser Reihenfolge:
 2. Tabelle Phase B: je n und Threadzahl die H-Matrix-Zeit beider Verfahren, Gewinn in %, Rang, Speicher, Produktfehler,
    σ-Differenz, Aufbau und Lösen des ganzen Problems. Dazu die Entscheidung nach 4.2.
 3. Tabelle Phase C und die Aussage, wo beim Lösen der Hebel liegt, mit grober Schätzung des möglichen Gewinns.
-4. Link zum Pull Request, ohne GitHub-Zugang den Pfad zum Bündel und zu `pr.md`.
+4. Link zum Pull Request.
 5. Alles, was unerwartet war oder was du nicht klären konntest.
 
 ---
