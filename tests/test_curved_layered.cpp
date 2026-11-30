@@ -4,7 +4,8 @@
 // Spiegelsymmetrie, Nahquadratur ueber eine duenne Schicht und im Nahfeld gegen eine verschaerfte Referenz (v0.63), Nahfeld
 // und Kraefte im Aussenraum gegen Mie fuer geschichtete Kugeln (tools/mie_nearfield.py, tools/mie_force.py; v0.65), Felder in
 // Kernen und Schichten: homogene Kugel innen gegen Mie, Stetigkeit an den Grenzflaechen, Nullfeld (v0.66), Dipole in Schichten,
-// im Kern und aussen: gegen tools/mie_dipole.py, neutrale Schale, verlustfreie Kugel, Reziprozitaet (v0.67).
+// im Kern und aussen: gegen tools/mie_dipole.py, neutrale Schale, verlustfreie Kugel, Reziprozitaet (v0.67), Dipol in einer
+// chiralen Schale: Energiebilanz, Grenzfall chi -> 0, Symmetrie in chi, Helizitaetsbezeichnung, Reziprozitaet (v0.69).
 #include <cmath>
 #include <cstdio>
 
@@ -335,11 +336,54 @@ int main() {
             std::printf("  Reziprozitaet p2.E1(x2) = p1.E2(x1): Schale-aussen %.1e, Schale-Kern %.1e\n", e12, e13);
             CHECK(e12 < 3e-2 && e13 < 5e-3, "Reziprozitaet verletzt: %.1e / %.1e", e12, e13);
         }
-        bool thrown = false;
-        try { CurvedLayeredGeometry g(water); add_coated_body(g, quadratic_icosphere(2), gold, {Coating{0.2, Medium{2.25, 1.0, 0.1}}});
-              CurvedLayeredScatteringProblem(g, om).dipole_rhs(Vec3(0, 0, 1.1), pz); }
-        catch (const std::invalid_argument&) { thrown = true; }
-        CHECK(thrown, "Dipol in chiraler Schicht angenommen");
+    }
+    // 9. Dipol in einer chiralen Schale (v0.69): Kern eps 4 (verlustfrei), Glasschale bis 1,2 mit chi = +-0,1 in Wasser, 2 x 720.
+    //    Energiebilanz (nicht strahlend = 0 bis auf die Diskretisierung, wie achiral), chi = 1e-7 wie achiral, Raten gerade und g_lum
+    //    ungerade in chi (Kugel inversionssymmetrisch, lineares p), Helizitaetsdipol m = i eta p: g_lum frei aus free_dipole_im
+    //    (chiral) gleich dem Fernfeldmuster (achiral), Reziprozitaet (Pasteur-Medien sind reziprok)
+    {
+        const Medium water{1.7689, 1.0, 0.0}, eps4{4.0};
+        const CVec3 pz{0.0, 0.0, 1.0};
+        auto make = [&](real chi) {
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(6, 1.2), quadratic_icosphere(6)}, {Medium{2.25, 1.0, chi}, eps4});
+            return g; };
+        const CurvedLayeredGeometry gp = make(0.1), gm = make(-0.1), g0 = make(0.0), ge = make(1e-7);
+        CurvedLayeredScatteringProblem P(gp, om), M(gm, om), Z(g0, om), Ze(ge, om);
+        const Vec3 x0(0, 0, 1.1);
+        double wn = 0, wsym = 0, wglum = 0, wlim = 0;
+        for (int o = 0; o < 2; ++o) {
+            const CVec3& p = o ? px : pz;
+            auto rates = [&](const CurvedLayeredScatteringProblem& Q, const CVec3& md) {
+                const auto r = Q.solve_dipole(x0, p, md, so); return Q.dipole_rates(r.h, x0, p, md); };
+            const DipoleRates a = rates(P, CVec3{}), b = rates(M, CVec3{}), c = rates(Z, CVec3{}), e = rates(Ze, CVec3{});
+            wn = std::max(wn, std::abs(a.nonradiative / a.total));
+            wsym = std::max(wsym, std::abs(a.total / b.total - 1));
+            wglum = std::max(wglum, std::abs(a.glum + b.glum));
+            wlim = std::max(wlim, std::abs(e.total / c.total - 1));
+            if (o == 0) std::printf("  Dipol in chiraler Schale (radial), 2 x 720: gesamt %.5f, nicht strahlend / gesamt %.1e, g_lum %+.4f / %+.4f (chi +/-), frei %+.4f\n",
+                                    a.total, a.nonradiative / a.total, a.glum, b.glum, a.glum_free);
+        }
+        // Helizitaetsdipol m = i eta p in der Schale (eta = 1/1,5): frei rein eine Helizitaet; chi = 1e-7 (free_dipole_im) wie chi = 0
+        const CVec3 mh{0.0, 0.0, cplx(0, 1.0 / 1.5)};
+        const auto rc = Z.solve_dipole(x0, pz, mh, so), re = Ze.solve_dipole(x0, pz, mh, so);
+        const DipoleRates hc = Z.dipole_rates(rc.h, x0, pz, mh), he = Ze.dipole_rates(re.h, x0, pz, mh);
+        std::printf("  Helizitaetsdipol frei: g_lum achiral (Fernfeldmuster) %+.6f, chi 1e-7 (free_dipole_im) %+.6f\n", hc.glum_free, he.glum_free);
+        std::printf("  chirale Schale: Raten in chi gerade %.1e, g_lum ungerade %.1e, chi 1e-7 gegen achiral %.1e\n", wsym, wglum, wlim);
+        CHECK(std::abs(std::abs(hc.glum_free) - 2) < 1e-6 && std::abs(he.glum_free - hc.glum_free) < 1e-5, "Helizitaetsbezeichnung: %.6f / %.6f", hc.glum_free, he.glum_free);
+        CHECK(wn < 2e-2, "Dipol in chiraler Schale: nicht strahlend / gesamt %.1e (verlustfrei)", wn);
+        // die ACA erhaelt Symmetrien nicht exakt (CLAUDE.md: einige 1e-8 bei eps = 1e-6); ein Vorzeichenfehler in chi gaebe Prozent
+        CHECK(wsym < 1e-6 && wglum < 1e-6, "Symmetrie in chi verletzt: %.1e / %.1e", wsym, wglum);
+        CHECK(wlim < 1e-6, "Grenzfall chi -> 0 verfehlt: %.1e", wlim);
+        const Vec3 x1(0.1, 0.2, 1.1), x2(0.5, -0.9, 1.4), x3(-0.3, 0.0, -1.1);
+        const CVec3 p1{0.3, cplx(0, 1), 0.5}, p2{1.0, 0.2, cplx(-0.4, 0.3)}, p3{0.0, 1.0, 0.7};
+        auto E_at = [&](const Vec3& xs, const CVec3& ps, const Vec3& xe) {
+            const auto r = P.solve_dipole(xs, ps, CVec3{}, so); return P.dipole_near_field(r.h, xs, ps, CVec3{}, {xe})[0].E; };
+        auto dotp = [](const CVec3& a, const CVec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        const cplx a12 = dotp(p2, E_at(x1, p1, x2)), a21 = dotp(p1, E_at(x2, p2, x1));
+        const cplx a13 = dotp(p3, E_at(x1, p1, x3)), a31 = dotp(p1, E_at(x3, p3, x1));
+        const double e12 = std::abs(a12 - a21) / std::abs(a12), e13 = std::abs(a13 - a31) / std::abs(a13);
+        std::printf("  Reziprozitaet in der chiralen Schale: Schale-aussen %.1e, Schale-Schale %.1e\n", e12, e13);
+        CHECK(e12 < 3e-2 && e13 < 1e-2, "Reziprozitaet in der chiralen Schale verletzt: %.1e / %.1e", e12, e13);
     }
     REPORT();
 }

@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1271,3 +1271,51 @@ Test `test_curved_layered`, Teil 8 (720 Elemente je Fläche). Python: `solve_dip
 `dipole_near_field`, `project_point_source_curved`.
 
 **Offen:** Dipole in chiralen Gebieten (Dipolfeld je Helizität), konform zum Emitter verdichtete gekrümmte Netze.
+
+## Dipole in chiralen Gebieten (v0.69)
+
+**Feld des Dipols im Pasteur-Medium** (`chiral_dipole_field`, D = εE + iχH, B = μH − iχE). Zwei ebene Helizitätswellen
+mit k_± des achiralen Dipolfeldes zu überlagern reicht nicht. Die Kopplung über χ ändert schon das Nahfeld: Ein
+elektrischer Dipol erzeugt dort auch H ~ 1/r³. Mit η = √(μ/ε) und n = √(εμ) erfüllt Q_s = E + isηH (s = ±1, Bezeichnung
+wie `circular_polarization`)
+
+  ∇×Q_s = λ_s Q_s + isηJ − M,   λ_s = s k_s,   k_s = ω(n + sχ),
+
+und mit J = −iωp δ, M = −iωm δ (wie `dipole_field`) und a_s = sηωp + iωm folgt
+
+  Q_s = (λ_s² + ∇∇·)(a_s g_s)/λ_s + ∇g_s × a_s,   E = (Q_+ + Q_−)/2,   H = (Q_+ − Q_−)/(2iη).
+
+Für χ = 0 ist das `dipole_field`. Im statischen Grenzfall gilt E ≈ E_stat/(ε − χ²/μ) und H ≈ (iχ/μ)E, wie die direkte
+Lösung von ∇·D = ρ, ∇·B = 0 verlangt. Die abgestrahlte Leistung ist (ω/2)·`free_dipole_im` mit
+
+  Im[p*·E₀ + m*·H₀] = ω/(12π) [ηS₂|p|² + S₂|m|²/η + 2S₁ Im(m*·p)],   S₂ = k₊² + k₋²,   S₁ = k₊² − k₋²;
+
+die beiden Summanden sind die Leistungen je Helizität. Ein linearer Dipol strahlt im chiralen Medium ungleich in die
+Helizitäten: g_lum = 2(k₊² − k₋²)/(k₊² + k₋²).
+
+**Prüfung des Feldes** (`test_dipole`): χ = 0 gegen `dipole_field` 4,7·10⁻¹⁶; Residuum der chiralen Maxwell-Gleichungen
+(Differenzen vierter Ordnung, elektrisch und magnetisch) 6·10⁻¹⁰; Poynting-Fluss durch Kugeln vom Radius 0,5 und 3 gegen
+(ω/2)·`free_dipole_im` 4·10⁻¹⁵; g_lum des linearen Dipols wie die Formel.
+
+**Im Löser:** `DipoleField` nimmt chirale Medien an (achiral unverändert `dipole_field`), `dipole_rhs` damit auch chirale
+Gebiete. Die Raten sind auf den freien Dipol im chiralen Quellmedium bezogen (`free_dipole_im`); g_lum frei kommt dort aus
+den Leistungen je Helizität. Der Außenraum muss für die Raten achiral sein.
+
+**Prüfung im Löser** (`test_curved_layered`, Teil 9; Kern ε = 4, Glasschale bis 1,2 mit χ = ±0,1 in Wasser, Dipol bei
+r = 1,1 in der Schale, 2 × 720 Elemente):
+
+| Prüfung | Ergebnis |
+|---|---:|
+| Energiebilanz (verlustfrei): nicht strahlend / gesamt, radial und tangential | −6,9·10⁻³ (radial), wie achiral |
+| Raten gerade in χ, g_lum ungerade (inversionssymmetrische Kugel, lineares p) | 2,7·10⁻⁸ / 1,0·10⁻⁷ (ACA-Toleranz 10⁻⁶) |
+| χ = 10⁻⁷ gegen achiral | 2,3·10⁻⁸ |
+| Helizitätsdipol m = iηp: g_lum frei aus `free_dipole_im` (χ = 10⁻⁷) gegen Fernfeldmuster (χ = 0) | −2,000000 / −2,000000 |
+| Reziprozität p₂·E₁(x₂) = p₁·E₂(x₁), Schale–außen / Schale–Schale | 1,8·10⁻² / 2,0·10⁻³ |
+
+Die Energiebilanz und die Reziprozität verhalten sich wie im achiralen Fall bei gleichem Netz (v0.67). Bei 320 Elementen
+betrug die Absorption radial −3,4·10⁻² wie achiral; der Rest ist Diskretisierung und konvergiert wie dort.
+
+Python: `chiral_dipole_field`, `free_dipole_im`; `DipoleField` und `solve_dipole` auch in chiralen Gebieten.
+
+**Offen:** Dipol im chiralen Außenraum für die Raten (Fernfeld je Helizität mit k_±), Kräfte auf Emitter im chiralen
+Medium.

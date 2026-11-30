@@ -110,8 +110,8 @@ public:
     // Gebiet je Punkt (innerste umschliessende Flaeche am Sehnennetz; 0 = Aussenraum)
     std::vector<int> locate(const std::vector<Vec3>& pts) const;
 
-    // Dipol als Quelle in einem beliebigen achiralen Gebiet (v0.67): in einer Schicht, im Kern oder im Aussenraum (elektrisch p,
-    // optional magnetisch md wie dipole_field). Das Feld im Quellgebiet R0 ist Dipolfeld (Medium von R0) plus ein in R0
+    // Dipol als Quelle in einem beliebigen Gebiet (v0.67; chirale Gebiete seit v0.69 mit chiral_dipole_field): in einer Schicht,
+    // im Kern oder im Aussenraum (elektrisch p, optional magnetisch md wie dipole_field). Das Feld im Quellgebiet R0 ist Dipolfeld (Medium von R0) plus ein in R0
     // quellfreies Feld; die Projektion von R0 laesst den Anteil des Dipols unveraendert, die rechte Seite ist daher die Spur des
     // Dipolfeldes auf dem Rand von R0 (adaptiv projiziert, project_point_source_curved), an jeder Flaeche die Spur auf der Seite
     // von R0. Andere Gebiete sind quellfrei. Fuer den Aussenraum ist das die bisherige Anregung.
@@ -120,8 +120,9 @@ public:
     LayeredResult solve_dipole(const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, const SolveOptions& o = {}) const;
     // Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets: gesamt aus dem Streufeld am Dipolort (Darstellung von R0
     // aus der Spur minus Dipolspur), strahlend aus dem Fernfeld im Aussenraum, P_rad = sqrt(eps_a)/2 int |E_inf|^2 dOmega (Dipol
-    // im Aussenraum: Dipol + Streufeld), bezogen auf P_0 = omega k^3 (|p|^2/eps + |m|^2/mu)/(12 pi) in R0; nicht strahlend =
-    // Absorption = gesamt - strahlend. distance/too_close bezogen auf den Rand von R0. Aussenraum achiral.
+    // im Aussenraum: Dipol + Streufeld), bezogen auf P_0 = omega/2 free_dipole_im in R0 (achiral omega k^3 (|p|^2/eps +
+    // |m|^2/mu)/(12 pi)); nicht strahlend = Absorption = gesamt - strahlend. distance/too_close bezogen auf den Rand von R0.
+    // Aussenraum achiral. g_lum frei im chiralen Quellgebiet aus den Leistungen je Helizitaet (free_dipole_im).
     DipoleRates dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 40) const;
     // Gesamtfeld bei Dipolanregung an beliebigen Punkten (wie near_field; enhancement = |E|^2)
     std::vector<NearFieldPoint> dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,

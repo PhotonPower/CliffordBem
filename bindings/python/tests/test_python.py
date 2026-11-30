@@ -701,7 +701,7 @@ def test_curved_layered():
     F = P.region_representation(2, r.h, x)
     assert F.shape == (3, 8) and np.abs(F[2]).max() > 100 * np.abs(F[0]).max()   # Kern: Feld im Kern, ausserhalb (fast) null
     assert raises(ValueError, P.region_representation, 0, r.h, x)
-    # Dipol in der Schale (v0.67): rechte Seite nur am Rand der Schale, Raten, Feld, chirales Gebiet abgelehnt
+    # Dipol in der Schale (v0.67): rechte Seite nur am Rand der Schale, Raten, Feld; chirale Schale (v0.69)
     r0, pz = (0.0, 0.0, 1.1), (0.0, 0.0, 1.0)
     bd, reg = P.dipole_rhs(r0, pz)
     assert reg == 1 and len(bd) == 24 * 160 and np.abs(bd).max() > 0
@@ -714,7 +714,12 @@ def test_curved_layered():
     assert len(b2) == 24 * 80
     gc = cb.CurvedLayeredGeometry()
     gc.add_coated_body(q2, gold, [cb.Coating(0.2, cb.Medium(eps=2.25, chi=0.1))])
-    assert raises(ValueError, cb.CurvedLayeredScatteringProblem(gc, 0.5).dipole_rhs, r0, pz)
+    Pc = cb.CurvedLayeredScatteringProblem(gc, 0.5)
+    assert Pc.dipole_rhs(r0, pz)[1] == 1
+    Rc = Pc.dipole_rates(Pc.solve_dipole(r0, pz, options=so).h, r0, pz)
+    assert Rc.total > 0 and Rc.radiative > 0 and abs(Rc.glum_free) > 0     # linearer Dipol im chiralen Medium: g_lum frei != 0
+    E, H = cb.DipoleField(cb.Medium(eps=2.25, chi=0.1), 0.5, (0, 0, 0), pz).eval(np.array([0.3, 0.2, 0.5]))
+    assert np.isfinite(E).all() and np.isfinite(H).all()
 
 
 def test_type_stubs():

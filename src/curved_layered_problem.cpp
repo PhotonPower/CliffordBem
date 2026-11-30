@@ -297,8 +297,7 @@ std::vector<NearFieldPoint> CurvedLayeredScatteringProblem::near_field(const std
 
 std::vector<cplx> CurvedLayeredScatteringProblem::dipole_rhs(const Vec3& r0, const CVec3& p, const CVec3& md, int* region) const {
     const int r = locate({r0})[0];
-    const Medium& m = g_.region_medium[r];
-    if (std::abs(m.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem: Dipol in einem chiralen Gebiet nicht unterstuetzt");
+    const Medium& m = g_.region_medium[r];                              // chirales Gebiet seit v0.69 (chiral_dipole_field)
     const std::size_t ix = static_cast<std::size_t>(region_pos_[r]);
     const auto bl = project_point_source_curved(*region_mesh_[ix], DipoleField(m, omega_, r0, p, md), m, r0);
     std::vector<cplx> b(T_->size(), cplx(0));
@@ -333,11 +332,10 @@ DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>
     // Gesamtrate aus dem Streufeld am Dipolort (Darstellung des Quellgebiets aus Spur minus Dipolspur)
     const Multivector Fs = region_rep(src, h, &b, {r0}, NearFieldOptions{})[0];
     CVec3 Es, Hs; field_from_multivector(Fs, m, Es, Hs);
-    const real p2 = std::norm(p[0]) + std::norm(p[1]) + std::norm(p[2]), m2 = std::norm(md[0]) + std::norm(md[1]) + std::norm(md[2]);
     const cplx pe = std::conj(p[0]) * Es[0] + std::conj(p[1]) * Es[1] + std::conj(p[2]) * Es[2];
     const cplx mh = std::conj(md[0]) * Hs[0] + std::conj(md[1]) * Hs[1] + std::conj(md[2]) * Hs[2];
-    const real k3 = std::real(m.k(omega_) * m.k(omega_) * m.k(omega_));
-    const real den = k3 * p2 / (6 * pi * std::real(m.eps)) + k3 * m2 / (6 * pi * std::real(m.mu));
+    real Pf_p = 0, Pf_m = 0;                                            // freier Dipol im Quellmedium (auch chiral, v0.69)
+    const real den = free_dipole_im(m, omega_, p, md, &Pf_p, &Pf_m);
     R.total = 1 + (std::imag(pe) + std::imag(mh)) / den;
     // Strahlende Rate: Fernfeld im Aussenraum (Dipol im Aussenraum: Dipol + Streufeld)
     const cplx ka = ext.k(omega_), sea = std::sqrt(ext.eps);
@@ -356,7 +354,7 @@ DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>
         for (int c = 0; c < 8; ++c) { a += std::norm(A.c[c]); b2 += std::norm(B.c[c]); }
     };
     const QuadraticMesh& me = exterior_mesh();
-    const cplx km = m.k(omega_);
+    const cplx km = std::abs(m.chi) > 0 ? cplx(0) : m.k(omega_);      // Fernfeldmuster des freien Dipols nur achiral (g_lum frei)
     CBEM_OMP(omp parallel for schedule(dynamic) reduction(+ : P, Pp, Pm, P0p, P0m))
     for (int i = 0; i < ntheta; ++i) {
         const real st = std::sqrt(std::max(0.0, 1 - ct[i] * ct[i]));
@@ -378,11 +376,13 @@ DipoleRates CurvedLayeredScatteringProblem::dipole_rates(const std::vector<cplx>
             Pp += w * hp; Pm += w * hm2; P0p += w * hp0; P0m += w * hm0;
         }
     }
-    const real P0 = omega_ * k3 * (p2 / std::real(m.eps) + m2 / std::real(m.mu)) / (12 * pi);
+    const real P0 = 0.5 * omega_ * den;
     R.radiative = 0.5 * std::real(sea) * P / P0;
     R.nonradiative = R.total - R.radiative;
     R.rad_plus = R.radiative * Pp / (Pp + Pm); R.rad_minus = R.radiative * Pm / (Pp + Pm);
-    R.glum = 2 * (Pp - Pm) / (Pp + Pm); R.glum_free = 2 * (P0p - P0m) / (P0p + P0m);
+    R.glum = 2 * (Pp - Pm) / (Pp + Pm);
+    // frei: achiral aus dem Fernfeldmuster wie dipole_rates; chiral aus den Leistungen je Helizitaet (Kanaele mit k_pm)
+    R.glum_free = std::abs(m.chi) > 0 ? 2 * (Pf_p - Pf_m) / (Pf_p + Pf_m) : 2 * (P0p - P0m) / (P0p + P0m);
     return R;
 }
 

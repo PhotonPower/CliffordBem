@@ -329,6 +329,15 @@ liefert dasselbe dict wie exterior_near_field.
     m.def("dipole_field", [](const Medium& md, real omega, const Vec3& r0, const CVec3& p, const RArr& x, const CVec3& mdip) {
               return eval_fields(x, [&](const Vec3& q, CVec3& E, CVec3& H) { dipole_field(md, omega, r0, p, q, E, H, mdip); });
           }, "medium"_a, "omega"_a, "r0"_a, "p"_a, "x"_a, "md"_a = CVec3{}, "(E, H) des Dipols an einem Punkt oder an Punkten (M, 3)");
+    m.def("chiral_dipole_field", [](const Medium& md, real omega, const Vec3& r0, const CVec3& p, const RArr& x, const CVec3& mdip) {
+              return eval_fields(x, [&](const Vec3& q, CVec3& E, CVec3& H) { chiral_dipole_field(md, omega, r0, p, q, E, H, mdip); });
+          }, "medium"_a, "omega"_a, "r0"_a, "p"_a, "x"_a, "md"_a = CVec3{},
+          "(E, H) des Dipols im Pasteur-Medium (v0.69; chi = 0 wie dipole_field)");
+    m.def("free_dipole_im", [](const Medium& md, real omega, const CVec3& p, const CVec3& mdip) {
+              real Pp = 0, Pm = 0; const real v = free_dipole_im(md, omega, p, mdip, &Pp, &Pm);
+              return py::make_tuple(v, Pp, Pm);
+          }, "medium"_a, "omega"_a, "p"_a, "md"_a = CVec3{},
+          "Im[conj(p).E_0 + conj(m).H_0] des freien Dipols (Leistung = omega/2 mal Wert) und Anteile der Helizitaeten +1, -1 (v0.69)");
     m.def("project_dipole", [](const TriangleMesh& me, const Medium& md, real omega, const Vec3& r0, const CVec3& p, int max_sub,
                                const CVec3& mdip) {
               return to_numpy(nogil([&] { return project_dipole(me, md, omega, r0, p, max_sub, mdip); }));
