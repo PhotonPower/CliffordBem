@@ -77,6 +77,19 @@ real free_dipole_im(const Medium& m, real omega, const CVec3& p, const CVec3& md
     return cp + cm;
 }
 
+Vec3 free_dipole_recoil(const Medium& m, real omega, const CVec3& p, const CVec3& md) {
+    const real n = std::real(std::sqrt(m.eps) * std::sqrt(m.mu)), eta = std::real(std::sqrt(m.mu) / std::sqrt(m.eps)), chi = std::real(m.chi);
+    Vec3 Pi(0, 0, 0);
+    for (int s : {+1, -1}) {
+        const real k = omega * (n + s * chi);
+        CVec3 a, ac; for (int c = 0; c < 3; ++c) { a[c] = real(s) * eta * omega * p[c] + cplx(0, 1) * omega * md[c]; ac[c] = std::conj(a[c]); }
+        const CVec3 w = ccross(ac, a);                                   // a* x a (rein imaginaer)
+        const real f = s * k * k * k / (eta * 48 * pi * omega);         // sqrt(eps/mu) = 1/eta
+        Pi = Pi + Vec3(std::imag(w[0]), std::imag(w[1]), std::imag(w[2])) * f;
+    }
+    return Pi;
+}
+
 std::vector<cplx> project_dipole(const TriangleMesh& mesh, const Medium& m, real omega, const Vec3& r0, const CVec3& p, int max_sub, const CVec3& md) {
     const cplx se = std::sqrt(m.eps), sm = std::sqrt(m.mu);
     std::map<int, QuadRule> rules;

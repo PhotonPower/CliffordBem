@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1357,7 +1357,7 @@ Außenraum mit dem Minkowski-Tensor (v0.36). Die Auswerter halten Kopien von h u
 
 **Kraft auf den Emitter** (`emitter_force`, achirales Quellgebiet): wie bei ebenen Elementen
 F_em = ½Re[Σ p_j ∇E_s,j* + Σ m_j ∇H_s,j*] − (ωk³/12π) Re(p × m*), mit dem Streufeld allein (Dipolspur im Quellgebiet
-abgezogen) und zentralen Differenzen. Ein chirales Quellgebiet wird abgelehnt: Dort fehlt die hergeleitete Dipolkraft.
+abgezogen) und zentralen Differenzen. Chirale Quellgebiete seit v0.72.
 
 **Abgestrahlter Impuls** (`radiated_momentum`): je Helizitätskanal (k_s/ω)·√(ε/μ)/2 ∫|E_∞|² x̂ dΩ (achiral ein Kanal),
 mit dem freien Dipol im Außenraum wie in v0.70. Impulserhaltung: F_Körper + F_em + Π = 0; für einen Emitter im Körper ist die
@@ -1368,4 +1368,34 @@ in der Schale, freier linearer Dipol im chiralen Medium ohne Rückstoß, Ablehnu
 `test_python` sind geschrieben, aber noch nicht gelaufen. Die Grenzen der Impulsbilanz (10⁻²) sind vor dem ersten Lauf
 geschätzt; ebene Elemente erreichen 2–5·10⁻⁴.
 
-**Offen:** Dipolkraft im chiralen Medium (lokale Formel herleiten, gegen die Impulsbilanz prüfen).
+Dipolkraft im chiralen Medium seit v0.72 (nächster Abschnitt).
+
+## Dipolkraft im chiralen Medium (v0.72)
+
+**Herleitung.** Die zeitgemittelte Kraft auf die freien Quellen eines homogenen Mediums ist ½Re∫(ρE* + J×B*) dV, für
+magnetische Quellen dual ½Re∫(ρ_m H* − M×D*) dV. Für den Dipol (J = −iωpδ, ρ = −∇·(pδ), M = −iωmδ, ρ_m = −∇·(mδ)) folgt mit
+∇×E_s = iωB_s und ∇×H_s = −iωD_s, die für jedes Medium gelten:
+
+  ½Re[(p·∇)E_s* + p×(∇×E_s*)] = ½Re ∇(p·E_s*),   ebenso ½Re ∇(m·H_s*).
+
+**Der Wechselwirkungsteil ist also derselbe wie im achiralen Medium**, nur mit den tatsächlichen E_s, H_s. Dazu kommt der
+Rückstoß der eigenen Abstrahlung, −Π_frei (`free_dipole_recoil`). Je Helizität ist |E_∞|² über die Kugel bis auf ein gerades
+Muster 2s Im(x̂·(a_s*×a_s)); integriert
+
+  Π_frei = Σ_s s k_s³ √(ε/μ) Im(a_s*×a_s)/(48πω),   a_s = sηωp + iωm.
+
+Achiral ist das (ωk³/12π) Re(p×m*), der bisherige Term. Im chiralen Medium erfährt auch ein rein elektrischer, zirkular
+schwingender Dipol einen Rückstoß, weil Σ_s s k_s³ ≠ 0: Er strahlt die beiden Helizitäten ungleich ab.
+
+**Prüfung** (`test_dipole`, ohne BEM; ε = 2,25, μ = 1,3, χ = 0,25 und 0):
+
+| Prüfung | Abweichung |
+|---|---:|
+| Fluss des Minkowski-Tensors um den freien Dipol gegen −Π_frei (zirkular, allgemein, mit m; Radius 0,5 und 3) | ≤ 6·10⁻¹⁴ |
+| Fluss um Dipol 1 im Feld eines zweiten Dipols gegen ½Re[p₁·∇E₂* + m₁·∇H₂*] − Π_frei,1 | 4·10⁻¹² (Differenzen) |
+| χ = 0: Π_frei gegen (ωk³/12π) Re(p×m*) | Rundung |
+
+`emitter_force` nimmt damit chirale Quellgebiete an; der achirale Pfad ist unverändert. Testteil (11d) in
+`test_curved_layered` und die Python-Prüfung (unsichtbare Kugel im chiralen Wasser mit zirkularem Dipol: numerisches Π
+gleich `free_dipole_recoil`, F_em + Π = 0; Glaskugel: Impulsbilanz mit dem Minkowski-Tensor) sind geschrieben, aber noch
+nicht gelaufen.

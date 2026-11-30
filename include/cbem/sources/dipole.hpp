@@ -38,6 +38,12 @@ void chiral_dipole_field(const Medium& m, real omega, const Vec3& r0, const CVec
 //   (omega/(12 pi)) [eta S2 |p|^2 + S2 |m|^2/eta + 2 S1 Im(conj(m).p)],   S2 = k_+^2 + k_-^2,   S1 = k_+^2 - k_-^2;
 // achiral: k^3 |p|^2/(6 pi eps) + k^3 |m|^2/(6 pi mu) wie in dipole_rates. Pp, Pm: Anteile der Helizitaeten s = +-1
 real free_dipole_im(const Medium& m, real omega, const CVec3& p, const CVec3& md = CVec3{}, real* Pp = nullptr, real* Pm = nullptr);
+// Abgestrahlter Impuls je Zeit des freien Dipols (v0.72; Rueckstoss = -Pi): je Helizitaet ist das Fernfeld
+// E_inf = k_s [s (x x a_s) x x + i x x a_s]/(8 pi), Impulsstrom (k_s/omega) sqrt(eps/mu)/2 |E_inf|^2; ueber die Kugel
+//   Pi = sum_s s k_s^3 sqrt(eps/mu) Im(a_s* x a_s) / (48 pi omega),   a_s = s eta omega p + i omega m.
+// Achiral: (omega k^3/(12 pi)) Re(p x m*) (wie emitter_force); chiral strahlt auch ein zirkularer elektrischer Dipol
+// unsymmetrisch (Sum_s s k_s^3 != 0). Realteile von n, eta, chi.
+Vec3 free_dipole_recoil(const Medium& m, real omega, const CVec3& p, const CVec3& md = CVec3{});
 // Projektion der Spur F = sqrt(eps) E + I sqrt(mu) H des Dipolfeldes auf die stueckweise konstanten Dichten (wie
 // project_plane_wave), nahe Dreiecke adaptiv unterteilt (sub ~ 4 h / Abstand, hoechstens max_sub)
 std::vector<cplx> project_dipole(const TriangleMesh& mesh, const Medium& m, real omega, const Vec3& r0, const CVec3& p, int max_sub = 24,

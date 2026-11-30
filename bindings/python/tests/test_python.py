@@ -736,7 +736,11 @@ def test_curved_layered():
     assert ed(np.array([[0, 0, 2.0]]))["E"].shape == (1, 3)
     assert P.radiated_momentum(hd, r0, pz).shape == (3,)
     assert P.emitter_force(hd, r0, pz).shape == (3,)
-    assert raises(ValueError, Pu.emitter_force, Pu.solve_dipole((0, 0, 1.3), pz, options=so).h, (0, 0, 1.3), pz)
+    pc = (1.0, 1j, 0.0)                                                    # zirkular: Rueckstoss im chiralen Medium (v0.72)
+    hu = Pu.solve_dipole((0, 0, 1.3), pc, options=so).h
+    Pi = Pu.radiated_momentum(hu, (0, 0, 1.3), pc)
+    assert np.allclose(Pi, cb.free_dipole_recoil(host, 0.5, pc), rtol=1e-5, atol=0)
+    assert np.allclose(Pu.emitter_force(hu, (0, 0, 1.3), pc), -Pi, rtol=1e-3, atol=0)
 
 
 def test_type_stubs():

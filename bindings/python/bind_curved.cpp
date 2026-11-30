@@ -423,7 +423,7 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
         .def("emitter_force", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) {
                  auto hv = to_trace24(h, P.mesh().size(), "h");
                  return nogil([&] { return P.emitter_force(hv, r0, p, md, delta); });
-             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (achirales Quellgebiet; nur Streufeld)")
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (nur Streufeld; auch im chiralen Quellgebiet, v0.72)")
         .def("radiated_momentum", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int nt) {
                  auto hv = to_trace24(h, P.mesh().size(), "h");
                  return nogil([&] { return P.radiated_momentum(hv, r0, p, md, nt); });

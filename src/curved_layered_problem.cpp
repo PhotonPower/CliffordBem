@@ -462,7 +462,6 @@ NearFieldEval CurvedLayeredScatteringProblem::dipole_field_evaluator(const std::
 Vec3 CurvedLayeredScatteringProblem::emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) const {
     int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
     const Medium& m = g_.region_medium[src];
-    if (std::abs(m.chi) > 0) throw std::invalid_argument("CurvedLayeredScatteringProblem::emitter_force: Dipolkraft im chiralen Medium nicht unterstuetzt");
     // Streufeld allein: Quelle ZeroField, Dipolspur im Quellgebiet abgezogen
     const auto g = fields_with_gradients(field_evaluator(h, b, std::make_shared<ZeroField>(), src, NearFieldOptions{}), {r0}, delta);
     real F[3];
@@ -470,6 +469,10 @@ Vec3 CurvedLayeredScatteringProblem::emitter_force(const std::vector<cplx>& h, c
         cplx s = 0;
         for (int j = 0; j < 3; ++j) s += p[j] * std::conj(g[0].dE[i][j]) + md[j] * std::conj(g[0].dH[i][j]);
         F[i] = 0.5 * std::real(s);
+    }
+    if (std::abs(m.chi) > 0) {                                           // chiral (v0.72): Rueckstoss aus free_dipole_recoil
+        const Vec3 Pi = free_dipole_recoil(m, omega_, p, md);
+        return Vec3(F[0] - Pi.x, F[1] - Pi.y, F[2] - Pi.z);
     }
     const CVec3 mc{std::conj(md[0]), std::conj(md[1]), std::conj(md[2])};
     const CVec3 pxm = ccross(p, mc);

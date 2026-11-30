@@ -333,6 +333,10 @@ liefert dasselbe dict wie exterior_near_field.
               return eval_fields(x, [&](const Vec3& q, CVec3& E, CVec3& H) { chiral_dipole_field(md, omega, r0, p, q, E, H, mdip); });
           }, "medium"_a, "omega"_a, "r0"_a, "p"_a, "x"_a, "md"_a = CVec3{},
           "(E, H) des Dipols im Pasteur-Medium (v0.69; chi = 0 wie dipole_field)");
+    m.def("free_dipole_recoil", [](const Medium& md, real omega, const CVec3& p, const CVec3& mdip) {
+              return free_dipole_recoil(md, omega, p, mdip);
+          }, "medium"_a, "omega"_a, "p"_a, "md"_a = CVec3{},
+          "abgestrahlter Impuls je Zeit des freien Dipols (Rueckstoss = -Pi), auch im chiralen Medium (v0.72)");
     m.def("free_dipole_im", [](const Medium& md, real omega, const CVec3& p, const CVec3& mdip) {
               real Pp = 0, Pm = 0; const real v = free_dipole_im(md, omega, p, mdip, &Pp, &Pm);
               return py::make_tuple(v, Pp, Pm);

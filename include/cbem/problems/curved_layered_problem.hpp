@@ -138,10 +138,12 @@ public:
                                        const NearFieldOptions& opt = curved_near_field_options()) const;
     NearFieldEval dipole_field_evaluator(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{},
                                          const NearFieldOptions& opt = curved_near_field_options()) const;
-    // Kraft auf den Emitter (nur Streufeld, wie emitter_force der ebenen Elemente), achirales Quellgebiet:
-    //   F_em = 1/2 Re[sum p_j grad E_s,j* + sum m_j grad H_s,j*] - (omega k^3/(12 pi)) Re(p x m*),
-    // Gradienten aus zentralen Differenzen mit Schritt delta. Im chiralen Quellgebiet std::invalid_argument (Dipolkraft im
-    // chiralen Medium offen).
+    // Kraft auf den Emitter (nur Streufeld, wie emitter_force der ebenen Elemente):
+    //   F_em = 1/2 Re[sum p_j grad E_s,j* + sum m_j grad H_s,j*] - Pi_frei,
+    // Gradienten aus zentralen Differenzen mit Schritt delta. Der Wechselwirkungsteil gilt auch im chiralen Medium (v0.72): die
+    // Kraft auf die Quellen ist 1/2 Re[rho E* + J x B*] bzw. 1/2 Re[rho_m H* - M x D*], und mit curl E = i omega B, curl H =
+    // -i omega D (gueltig fuer jedes Medium) folgt 1/2 Re grad(p.E_s*) + 1/2 Re grad(m.H_s*). Pi_frei: achiral
+    // (omega k^3/(12 pi)) Re(p x m*), chiral free_dipole_recoil (geprueft gegen den Minkowski-Tensor, test_dipole).
     Vec3 emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, real delta = 1e-3) const;
     // abgestrahlter Impuls im Aussenraum: je Helizitaetskanal (k_s/omega) sqrt(eps/mu)/2 int |E_inf|^2 x dOmega (achiral ein Kanal),
     // Dipol im Aussenraum mit seinem freien Feld. Impulserhaltung: F_Koerper + F_em + Pi = 0 (Emitter im Aussenraum).
