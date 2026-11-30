@@ -179,7 +179,37 @@ Grenzflaechengraph: geschlossene Flaechen, je mit Innen- und Aussengebiet; Gebie
         .def_property_readonly("T", &LayeredScatteringProblem::T, py::return_value_policy::reference_internal)
         .def_property_readonly("hmatrix_bytes", &LayeredScatteringProblem::hmatrix_bytes)
         .def_property_readonly("near_pairs", &LayeredScatteringProblem::near_pairs)
-        .def_property_readonly("near_seconds", &LayeredScatteringProblem::near_seconds);
+        .def_property_readonly("near_seconds", &LayeredScatteringProblem::near_seconds)
+        // Felder in Kernen und Schichten (v0.74, wie CurvedLayeredScatteringProblem)
+        .def_property_readonly("exterior_mesh", &LayeredScatteringProblem::exterior_mesh, py::return_value_policy::reference_internal,
+                               "Rand des Aussenraums (aeussere Flaechen aller Koerper)")
+        .def("exterior_trace", [](const LayeredScatteringProblem& P, const CArr& h) {
+                 return to_numpy(P.exterior_trace(to_trace(h, P.mesh().size(), "h")));
+             }, "h"_a, "Gesamtspur auf exterior_mesh aus den Spuren aller Flaechen")
+        .def_property_readonly("exterior_medium", &LayeredScatteringProblem::exterior_medium)
+        .def("solve_rhs", [](const LayeredScatteringProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace(b, P.exterior_mesh().size(), "b");
+                 return nogil([&] { return P.solve_rhs(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{}, "beliebige Anregung: b = Spur auf exterior_mesh")
+        .def("near_field", [](const LayeredScatteringProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, d, p, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "d"_a, "p"_a, "points"_a, "options"_a = NearFieldOptions{},
+             "Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten (ebene Welle); dict mit region")
+        // Ueberladung mit IncidentField: in bind_sources.cpp (erst dort ist IncidentField registriert)
+        .def("region_representation", [](const LayeredScatteringProblem& P, int region, const CArr& h, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 return multivectors_to_numpy(nogil([&] { return P.region_representation(region, hv, x, o); }));
+             }, "region"_a, "h"_a, "points"_a, "options"_a = NearFieldOptions{},
+             "Cauchy-Darstellung des inneren Gebiets (M x 8); ausserhalb des Gebiets null")
+        .def("locate", [](const LayeredScatteringProblem& P, const RArr& pts) {
+                 auto x = to_points(pts);
+                 const auto reg = nogil([&] { return P.locate(x); });
+                 return py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+             }, "points"_a, "Gebiet je Punkt (0 = Aussenraum)");
 
     // --- Duennschicht-Naeherung -------------------------------------------------------------------------------------------------
     py::class_<ThinBody>(m, "ThinBody", "Koerper mit duennen Schichten (eine Referenzflaeche)")

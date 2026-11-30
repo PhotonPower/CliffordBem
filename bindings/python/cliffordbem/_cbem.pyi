@@ -1176,13 +1176,47 @@ class LayeredScatteringProblem:
     """
     def __init__(self, geometry: LayeredGeometry, omega: typing.SupportsFloat | typing.SupportsIndex, hmatrix: HMatrixParams = ..., entries: EntryParams = ...) -> None:
         ...
+    def exterior_trace(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
+        """
+        Gesamtspur auf exterior_mesh aus den Spuren aller Flaechen
+        """
+    def locate(self, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> numpy.typing.NDArray[numpy.int32]:
+        """
+        Gebiet je Punkt (0 = Aussenraum)
+        """
+    @typing.overload
+    def near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], d: _Vec3Like, p: _CVec3Like, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
+        """
+        Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten (ebene Welle); dict mit region
+        """
+    @typing.overload
+    def near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], incident: IncidentField, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
+        """
+        dasselbe fuer ein einfallendes Feld des Kerns
+        """
+    def region_representation(self, region: typing.SupportsInt | typing.SupportsIndex, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> numpy.typing.NDArray[numpy.complex128]:
+        """
+        Cauchy-Darstellung des inneren Gebiets (M x 8); ausserhalb des Gebiets null
+        """
     def solve_plane_wave(self, d: _Vec3Like, p: _CVec3Like, options: SolveOptions = ...) -> LayeredResult:
         ...
+    def solve_rhs(self, b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], options: SolveOptions = ...) -> LayeredResult:
+        """
+        beliebige Anregung: b = Spur auf exterior_mesh
+        """
     def surface_begin(self, s: typing.SupportsInt | typing.SupportsIndex) -> int:
         ...
     @property
     def T(self) -> LayeredTransmissionOperator:
         ...
+    @property
+    def exterior_medium(self) -> Medium:
+        ...
+    @property
+    def exterior_mesh(self) -> TriangleMesh:
+        """
+        Rand des Aussenraums (aeussere Flaechen aller Koerper)
+        """
     @property
     def hmatrix_bytes(self) -> float:
         ...

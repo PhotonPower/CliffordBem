@@ -269,6 +269,25 @@ def test_dipole_and_beams():
 
 
 # --- Geschichtete Probleme ------------------------------------------------------------------------------------------------------
+def test_layered_interior_fields():
+    """Felder in Kernen und Schichten fuer ebene Elemente (v0.74): Gebiete, Aussenpunkt wie exterior_near_field, Kernfeld
+    ungleich null, Darstellung des Kerns ausserhalb klein."""
+    om, so = 0.5, cb.SolveOptions(tol=1e-9)
+    g = cb.LayeredGeometry(WATER)
+    ids = g.add_coated_body(cb.make_icosphere(4), GOLD, [cb.Coating(0.2, cb.Medium(eps=2.25))])
+    P = cb.LayeredScatteringProblem(g, om)
+    r = P.solve_plane_wave(Z, X, so)
+    x = np.array([[2.0, 0, 0], [0, 0, 1.1], [0.3, 0, 0]])
+    assert list(P.locate(x)) == [0, ids[0], ids[1]]
+    n = P.near_field(r.h, Z, X, x)
+    f = cb.exterior_near_field(P.exterior_mesh, P.exterior_trace(r.h), WATER, om, Z, X, x[:1])
+    assert np.array_equal(n["E"][0], f["E"][0]) and list(n["region"]) == [0, ids[0], ids[1]] and n["enhancement"][2] > 0
+    F = P.region_representation(ids[1], r.h, x)
+    assert np.abs(F[2]).max() > 50 * np.abs(F[0]).max()
+    b = cb.plane_wave_trace(P.exterior_mesh, WATER, om, Z, X)              # derselbe Weg wie solve_plane_wave
+    assert np.allclose(P.solve_rhs(b, so).h, r.h, rtol=0, atol=1e-12 * np.abs(r.h).max())
+
+
 def test_layered_neutral():
     """Neutrale Schicht (Medium = Aussenmedium): Duennschicht exakt ohne Wirkung, Zweitor und exakte Rechnung bis auf die
     Diskretisierung der zusaetzlichen Flaeche (wie tests/test_thin_layer.cpp und tests/test_twoport.cpp)."""

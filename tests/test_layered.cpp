@@ -1,10 +1,12 @@
 // Beschichtete Grenzflaechen: Parallelflaechen, Rueckfuehrung auf T_1 ohne Schicht, beschichtete Kugel gegen
-// Aden-Kerker (tools/mie_coated.py), Phase der Vorwaertsamplitude, chirale Schicht (Spiegelsymmetrie).
+// Aden-Kerker (tools/mie_coated.py), Phase der Vorwaertsamplitude, chirale Schicht (Spiegelsymmetrie), Felder in Kernen und
+// Schichten (v0.74): Goldkugel innen gegen Mie, Aussenpunkt wie exterior_near_field, Nullfeld.
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include "cbem/problems/layered_problem.hpp"
 #include "cbem/sources/fields.hpp"
+#include "cbem/sources/near_field.hpp"
 #include "check.hpp"
 using namespace cbem;
 int main() {
@@ -94,6 +96,40 @@ int main() {
         std::printf("  chirale Schale: s+(0,2) = %.8f, s-(-0,2) = %.8f, s-(0,2) = %.8f\n", a, b, c);
         CHECK(std::abs(a - b) < 1e-7 * a, "Spiegelsymmetrie verletzt");
         CHECK(std::abs(a - c) > 1e-4 * a, "chirale Schale ohne Zirkulardichroismus");
+    }
+    // 6. Felder in Kernen und Schichten (v0.74). Goldkugel in Wasser, zirkular, innen gegen tools/mie_nearfield.py (fields_inside,
+    //    Werte wie test_curved_layered Teil 7); Pruefprogramm: 1,67 % / 0,42 % bei 1280 / 5120 Dreiecken (O(h^2)), Aussenpunkt
+    //    bitgleich zu exterior_near_field, Nullfeld der Kern-Schale-Kugel 2e-4 (2 x 5120)
+    {
+        const Medium water{1.7689, 1.0, 0.0};
+        const CVec3 pc = circular_polarization(d, +1);
+        const std::vector<Vec3> xin{Vec3(0.5, 0, 0), Vec3(0, 0, -0.7), Vec3(0.3, 0.4, 0.6), Vec3(0.85, 0, 0), Vec3(1.4, 0, 0)};
+        const real e2i[4] = {0.816140202, 1.184662189, 1.118201859, 1.210835071}, ci[4] = {0.407762819, 0.238200942, 0.710829529, 0.501992467};
+        double w[2] = {0, 0}; int idx = 0;
+        for (int n : {8, 16}) {
+            LayeredGeometry g(water); add_body(g, make_icosphere(n), gold);
+            LayeredScatteringProblem P(g, om, hp);
+            const auto r = P.solve_plane_wave(d, pc, so);
+            std::vector<int> reg; const auto f = P.near_field(r.h, d, pc, xin, NearFieldOptions{}, &reg);
+            for (int i = 0; i < 4; ++i) {
+                w[idx] = std::max(w[idx], std::max(std::abs(f[i].enhancement / e2i[i] - 1), std::abs(f[i].chirality / ci[i] - 1)));
+                CHECK(reg[i] == 1 && !f[i].inside && !f[i].too_close, "Innenpunkt %d falsch zugeordnet", i);
+            }
+            const auto fe = exterior_near_field(P.exterior_mesh(), P.exterior_trace(r.h), water, om, d, pc, {xin[4]});
+            CHECK(reg[4] == 0 && f[4].E[0] == fe[0].E[0] && f[4].H[1] == fe[0].H[1], "Aussenpunkt nicht wie exterior_near_field");
+            ++idx;
+        }
+        std::printf("  Felder innen (eben): Goldkugel gegen Mie %.2f %% / %.2f %% (1280 / 5120 Dreiecke)\n", 100 * w[0], 100 * w[1]);
+        CHECK(w[0] < 0.03 && w[1] < 0.008 && w[0] / w[1] > 3, "Feld in der Goldkugel (eben): %.2e / %.2e", w[0], w[1]);
+        LayeredGeometry g(water); const auto ids = add_coated_body(g, make_icosphere(16), gold, {Coating{0.2, Medium{2.25}}});
+        LayeredScatteringProblem P(g, om, hp);
+        const auto r = P.solve_plane_wave(d, pc, so);
+        auto mag = [](const std::vector<Multivector>& F) { real m = 0; for (const auto& v : F) for (int c = 0; c < 8; ++c) m = std::max(m, std::abs(v.c[c])); return m; };
+        const real ref = std::max(mag(P.region_representation(ids[0], r.h, {Vec3(0, 0, 1.1), Vec3(1.1, 0, 0)})), mag(P.region_representation(ids[1], r.h, {Vec3(0.5, 0, 0)})));
+        const real nul = std::max(mag(P.region_representation(ids[0], r.h, {Vec3(0.5, 0, 0), Vec3(0, 0, 1.6)})),
+                                  mag(P.region_representation(ids[1], r.h, {Vec3(0, 0, 1.1), Vec3(0, 0, 1.6)}))) / ref;
+        std::printf("  Kern-Schale (eben, 2 x 5120): Nullfeld %.1e\n", nul);
+        CHECK(nul < 1e-3, "Nullfeld (eben): %.1e", nul);
     }
     REPORT();
 }

@@ -809,3 +809,25 @@ zweite Ordnung überholt.
 - Für d ≲ h und d/a ≲ 0,1 ist die Dünnschicht-Näherung zweiter Ordnung vorzuziehen (Abschnitt „Dünnschicht-Näherung
   zweiter Ordnung“), sofern die Krümmung auf dem Netz aufgelöst ist; auf groben Netzen mit engen Rundungen ist die
   Zwei-Flächen-Rechnung robuster (Silberwürfel: Unterschied 5–13 % auf dem groben, extrapoliert ≈ 1 %).
+
+## Felder in Kernen und Schichten für ebene Elemente (v0.74)
+
+Wie für gekrümmte Elemente (v0.65/v0.66, `results_curved.md`): `LayeredScatteringProblem` gibt den Rand des Außenraums
+(`exterior_mesh()`) und die Spur darauf (`exterior_trace`) heraus, löst mit beliebiger rechter Seite (`solve_rhs`,
+`solve_full`) und liefert das Gesamtfeld an beliebigen Punkten (`near_field`, `near_field_source`). Jeder Punkt wird der
+innersten umschließenden Fläche zugeordnet (`locate`). Ein inneres Gebiet ist die Cauchy-Darstellung aus den Spuren auf
+seinem Rand mit seinem Medium (ν = n, u = h an Flächen im Gebiet; ν = −n, u = J h an Flächen um das Gebiet; chiral je
+Helizität); ab `hmatrix_min_points` Punkten mit `NearFieldOperator`. `region_representation` verschwindet außerhalb des
+Gebiets.
+
+**Prüfung** (Prüfprogramm; Goldkugel in Wasser, ωa = 0,5, zirkular; Referenz `tools/mie_nearfield.py`, `fields_inside`):
+
+| | 1 280 Dreiecke | 5 120 Dreiecke |
+|---|---:|---:|
+| \|E\|² und C an 4 Punkten im Kern gegen Mie | 1,67 % | 0,42 % |
+
+Die Konvergenz ist O(h²), wie für stückweise konstante Dichten zu erwarten (gekrümmte Elemente: 0,19 % / 0,040 % bei
+320 / 720 Elementen). Ein Außenpunkt ist bitgleich zu `exterior_near_field`; das Nullfeld der Kern-Schale-Kugel (Glas bis
+1,2, 2 × 5 120) beträgt 2·10⁻⁴. Testteil `test_layered` (6) und `test_layered_interior_fields` (Python) sind geschrieben,
+aber noch nicht gelaufen. Python: `exterior_mesh`, `exterior_trace`, `exterior_medium`, `solve_rhs`, `near_field` (ebene
+Welle oder Kernfeld; dict mit `region`), `region_representation`, `locate`.

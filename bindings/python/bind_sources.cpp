@@ -1,5 +1,6 @@
 // Python-Anbindung: Anregungen, Fernfeld, Extinktion, Nahfeld, Dipole, optische Kraefte (v0.42).
 #include "common.hpp"
+#include "cbem/problems/layered_problem.hpp"
 
 #include "cbem/geometry/quadrature.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
@@ -444,6 +445,20 @@ liefert dasselbe dict wie exterior_near_field.
           }, "outer"_a, "h"_a, "medium"_a, "omega"_a, "d"_a, "p"_a, "points"_a, "delta"_a, "options"_a = NearFieldOptions{});
     m.def("dipole_particle_force", &dipole_particle_force, "g"_a, "alpha"_a, "medium"_a, "omega"_a,
           "Kraft auf ein kleines (auch chirales) Teilchen in Dipolnaeherung");
+
+    // Nachtrag zu LayeredScatteringProblem (v0.74): Ueberladung mit einem einfallenden Feld des Kerns erst hier, nachdem
+    // IncidentField registriert ist (sonst stuende der C++-Typ in der Signatur)
+    {
+        auto cls = py::reinterpret_borrow<py::class_<LayeredScatteringProblem>>(py::type::of<LayeredScatteringProblem>());
+        cls.def("near_field", [](const LayeredScatteringProblem& P, const CArr& h, const CArr& b, const IncidentField& inc, const RArr& pts,
+                                 const NearFieldOptions& o) {
+                    auto hv = to_trace(h, P.mesh().size(), "h"); auto bv = to_trace(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                    std::vector<int> reg;
+                    py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, bv, inc, x, o, &reg); }));
+                    r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                    return r;
+                }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = NearFieldOptions{}, "dasselbe fuer ein einfallendes Feld des Kerns");
+    }
 }
 
 }  // namespace cbem::py_bind
