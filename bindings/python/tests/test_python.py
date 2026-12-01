@@ -836,6 +836,19 @@ def test_curved_twoport():
     assert Rd.total > 0 and Rd.radiative > 0 and not Rd.too_close
     fd = T.dipole_near_field(rd.h, (0.0, 0.0, 0.3), pz, (0, 0, 0), np.array([[0.0, 0.0, 2.0], [0.0, 0.0, 0.6]]))
     assert list(fd["region"]) == [0, 1]
+    # Kraefte (v0.79): Auswerter der ebenen Welle wie der Weg ueber die Aussenspur; Impulsbilanz Dipol aussen (grob)
+    F1 = cb.force_on_sphere(T.plane_wave_evaluator(r.h, Z, X), cb.Medium(), (0, 0, 0), 1.6)
+    F2 = cb.force_on_sphere(cb.near_field_evaluator_curved(T.exterior_mesh, he, b, cb.Medium(), 0.5, cb.PlaneWaveField(cb.Medium(), 0.5, Z, X)),
+                            cb.Medium(), (0, 0, 0), 1.6)
+    assert np.allclose(F1, F2, rtol=1e-10, atol=0)
+    # (80 Elemente, h etwa 0,4: Dipol 1,3 vor der Schale, Kugel R = 1,6; gemessen 3,9e-4, exakte Formulierung 1,8e-4; bei z = 1,9
+    # 8e-3 gegen 5e-4 -- die Aussenspur des Zweitors hat nahe am Dipol mehr feinskalige Anteile)
+    x0, pt = (0.0, 0.0, 2.5), (1.0, 0.5j, 0.3)
+    rq = T.solve_dipole(x0, pt, options=so)
+    Fe, Pi = T.emitter_force(rq.h, x0, pt), T.radiated_momentum(rq.h, x0, pt)
+    Fb = cb.force_on_sphere(T.dipole_field_evaluator(rq.h, x0, pt), cb.Medium(), (0, 0, 0), 1.6)
+    sc = max(np.linalg.norm(Fb), np.linalg.norm(Fe), np.linalg.norm(Pi))
+    assert np.linalg.norm(np.add(np.add(Fb, Fe), Pi)) < 5e-3 * sc, (Fb, Fe, Pi)
     assert raises(ValueError, cb.CurvedTwoPortBody, [q2], gold, [cb.Coating(0.2, glass)])
     assert raises(ValueError, cb.CurvedTwoPortProblem, q2, gold, [], 0.5)
 

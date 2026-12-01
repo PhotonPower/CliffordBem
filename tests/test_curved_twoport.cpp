@@ -2,7 +2,7 @@
 // neutrale Schicht gegen den homogenen Koerper, Glasschale duenn und dick gegen Aden-Kerker (dieselben exakten Werte wie
 // test_twoport), Grenzfall duenner Schicht gegen die Naeherung erster Ordnung (v0.73), chirale Schale (CD gegen
 // mie_chiral_layered.py, Spiegelsymmetrie), Mehrfachschichten (Zerlegung, Oxid + Glas), Unterteilung dicker Schichten,
-// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld; Dipole aussen und im Kern (v0.78).
+// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld; Dipole aussen und im Kern (v0.78); Kraefte und Impulsbilanz (v0.79).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +13,7 @@
 #include "cbem/sources/chiral_incidence.hpp"
 #include "cbem/sources/curved_near_field.hpp"
 #include "cbem/sources/fields.hpp"
+#include "cbem/sources/optical_force.hpp"
 #include "check.hpp"
 using namespace cbem;
 
@@ -239,6 +240,55 @@ int main() {
         CHECK(wc < 5e-4, "verlustfreier Kern absorbiert: %.1e", wc);
         CHECK(erec < 1e-3, "Reziprozitaet verletzt: %.1e", erec);
         CHECK(thrown, "Dipol in der Schicht nicht abgelehnt");
+    }
+    // 11. Kraefte (v0.79), Wasser aussen: (a) ebene Welle, Auswerter gleich dem Weg ueber exterior_trace; (b) Dipol bei 1,5 vor dem
+    //     Goldkern mit Wasserschicht bis 1,05: F_Koerper (Parallelflaeche 0,1) + F_em + Pi = 0, gemessen 3,2e-4 (exakte Formulierung
+    //     7,6e-5); (c) Dipol im verlustfreien Kern (eps 4, Glasschale bis 1,2): Kraft auf alles in der Kugel r = 1,5 = -Pi (1,1e-3);
+    //     (d) chirales Wasser (chi = 0,05), Glaskern mit Glasschicht, Dipol bei 1,5: Impulsbilanz mit dem Minkowski-Tensor (3,0e-3,
+    //     wie die exakte Formulierung). Bei 1,3 liegt die Parallelflaeche nur 0,15 vom Dipol, ihre Quadratur loest das Dipolfeld nicht
+    //     auf (beide Formulierungen 0,2-0,9)
+    {
+        const Medium water{1.7689, 1.0, 0.0}, host{1.7689, 1.0, 0.05}, eps4{4.0};
+        const CVec3 pt{1.0, cplx(0, 0.5), 0.3};
+        {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(4), quadratic_icosphere(4, 1.2)}, gold, {Coating{0.2, glass}}}}, om, water, hp);
+            const auto r = P.solve_plane_wave(d, px, so);
+            const Vec3 F1 = force_on_sphere(P.plane_wave_evaluator(r.h, d, px), water, Vec3(0, 0, 0), 1.5);
+            const Vec3 F2 = force_on_sphere(make_plane_wave_eval_curved(P.exterior_mesh(), P.exterior_trace(r.h), water, om, d, px), water, Vec3(0, 0, 0), 1.5);
+            const double e = norm(F1 - F2) / norm(F2);
+            std::printf("  Kraft ebene Welle: Auswerter gegen exterior_trace %.1e\n", e);
+            CHECK(e < 1e-12, "plane_wave_evaluator weicht ab: %.1e", e);
+        }
+        {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(6), quadratic_icosphere(6, 1.05)}, gold, {Coating{0.05, water}}}}, om, water, hp);
+            const Vec3 x0(0, 0, 1.5);
+            const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
+            const Vec3 Fb = force_on_offset(P.dipole_field_evaluator(r.h, x0, pt), water, P.exterior_mesh().flat, 0.1);
+            const Vec3 Fe = P.emitter_force(r.h, x0, pt), Pi = P.radiated_momentum(r.h, x0, pt);
+            const real sc = std::max(norm(Fb), std::max(norm(Fe), norm(Pi)));
+            const double e = norm(Fb + Fe + Pi) / sc;
+            std::printf("  Impulsbilanz Dipol aussen (2 x 720): |F_K + F_em + Pi| / max %.1e (|F_K| %.3e, |F_em| %.3e, |Pi| %.3e)\n", e, norm(Fb), norm(Fe), norm(Pi));
+            CHECK(e < 3e-3, "Impulsbilanz Dipol aussen: %.1e", e);
+        }
+        {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(6), quadratic_icosphere(6, 1.2)}, eps4, {Coating{0.2, glass}}}}, om, water, hp);
+            const Vec3 x0(0.3, 0, 0.4);
+            const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
+            const Vec3 Fs = force_on_sphere(P.dipole_field_evaluator(r.h, x0, pt), water, Vec3(0, 0, 0), 1.5), Pi = P.radiated_momentum(r.h, x0, pt);
+            const double e = norm(Fs + Pi) / std::max(norm(Fs), norm(Pi));
+            std::printf("  Impulsbilanz Dipol im Kern (2 x 720): |F_Kugel + Pi| / max %.1e (|Pi| %.3e)\n", e, norm(Pi));
+            CHECK(e < 1e-2, "Impulsbilanz Dipol im Kern: %.1e", e);
+        }
+        {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(6), quadratic_icosphere(6, 1.05)}, glass, {Coating{0.05, glass}}}}, om, host, hp);
+            const Vec3 x0(0, 0, 1.5);
+            const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
+            const Vec3 Fb = force_on_offset(P.dipole_field_evaluator(r.h, x0, pt), host, P.exterior_mesh().flat, 0.1);
+            const Vec3 Fe = P.emitter_force(r.h, x0, pt), Pi = P.radiated_momentum(r.h, x0, pt);
+            const double e = norm(Fb + Fe + Pi) / std::max(norm(Fb), std::max(norm(Fe), norm(Pi)));
+            std::printf("  Impulsbilanz im chiralen Wasser, Glaskern mit Glasschicht (2 x 720): %.1e\n", e);
+            CHECK(e < 1e-2, "Impulsbilanz im chiralen Aussenraum: %.1e", e);
+        }
     }
     REPORT();
 }

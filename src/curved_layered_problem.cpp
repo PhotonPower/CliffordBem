@@ -479,34 +479,33 @@ NearFieldEval CurvedLayeredScatteringProblem::dipole_field_evaluator(const std::
     return field_evaluator(h, b, std::make_shared<DipoleField>(g_.region_medium[src], omega_, r0, p, md), src, opt);
 }
 
-Vec3 CurvedLayeredScatteringProblem::emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) const {
-    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
-    const Medium& m = g_.region_medium[src];
-    // Streufeld allein: Quelle ZeroField, Dipolspur im Quellgebiet abgezogen
-    const auto g = fields_with_gradients(field_evaluator(h, b, std::make_shared<ZeroField>(), src, NearFieldOptions{}), {r0}, delta);
+Vec3 emitter_force_from_gradient(const FieldGradient& g, const Medium& m, real omega, const CVec3& p, const CVec3& md) {
     real F[3];
     for (int i = 0; i < 3; ++i) {
         cplx s = 0;
-        for (int j = 0; j < 3; ++j) s += p[j] * std::conj(g[0].dE[i][j]) + md[j] * std::conj(g[0].dH[i][j]);
+        for (int j = 0; j < 3; ++j) s += p[j] * std::conj(g.dE[i][j]) + md[j] * std::conj(g.dH[i][j]);
         F[i] = 0.5 * std::real(s);
     }
     if (std::abs(m.chi) > 0) {                                           // chiral (v0.72): Rueckstoss aus free_dipole_recoil
-        const Vec3 Pi = free_dipole_recoil(m, omega_, p, md);
+        const Vec3 Pi = free_dipole_recoil(m, omega, p, md);
         return Vec3(F[0] - Pi.x, F[1] - Pi.y, F[2] - Pi.z);
     }
     const CVec3 mc{std::conj(md[0]), std::conj(md[1]), std::conj(md[2])};
     const CVec3 pxm = ccross(p, mc);
-    const real c = std::real(omega_ * m.k(omega_) * m.k(omega_) * m.k(omega_)) / (12 * pi);
+    const real c = std::real(omega * m.k(omega) * m.k(omega) * m.k(omega)) / (12 * pi);
     return Vec3(F[0] - c * std::real(pxm[0]), F[1] - c * std::real(pxm[1]), F[2] - c * std::real(pxm[2]));
 }
 
-Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+Vec3 CurvedLayeredScatteringProblem::emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) const {
     int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
-    const Medium& ext = exterior_medium();
+    // Streufeld allein: Quelle ZeroField, Dipolspur im Quellgebiet abgezogen
+    const auto g = fields_with_gradients(field_evaluator(h, b, std::make_shared<ZeroField>(), src, NearFieldOptions{}), {r0}, delta);
+    return emitter_force_from_gradient(g[0], g_.region_medium[src], omega_, p, md);
+}
+
+Vec3 curved_radiated_momentum(const QuadraticMesh& me, const std::vector<cplx>& he, const Medium& ext, real omega, bool src_outside, const Vec3& r0,
+                              const CVec3& p, const CVec3& md, int ntheta) {
     const bool chiral = std::abs(ext.chi) > 0;
-    std::vector<cplx> he = exterior_trace(h);
-    if (src == 0) { const std::vector<cplx> be = exterior_trace(b); for (std::size_t i = 0; i < he.size(); ++i) he[i] -= be[i]; }
-    const QuadraticMesh& me = exterior_mesh();
     const cplx sea = std::sqrt(ext.eps), eta = std::sqrt(ext.mu) / std::sqrt(ext.eps);
     const real Zw = std::real(std::sqrt(ext.eps / ext.mu));
     std::vector<real> ct, wt; gauss_legendre(ntheta, ct, wt);
@@ -516,10 +515,10 @@ Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& 
     const int nch = chiral ? 2 : 1;
     for (int ic = 0; ic < nch; ++ic) {
         const int s = ic == 0 ? +1 : -1, sigma = chiral ? -s : 0;
-        const cplx ks = chiral ? ext.k(omega_, sigma) : ext.k(omega_);
+        const cplx ks = chiral ? ext.k(omega, sigma) : ext.k(omega);
         const std::vector<cplx> hs = chiral ? helicity_part(he, sigma) : he;
         const Multivector Pr = chiral ? Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * sigma)) : Multivector::blade(0, 1.0);
-        const real kw = std::real(ks) / omega_ * 0.5 * Zw;               // Impulsstrom je |E_inf|^2: (k_s/omega) sqrt(eps/mu)/2
+        const real kw = std::real(ks) / omega * 0.5 * Zw;               // Impulsstrom je |E_inf|^2: (k_s/omega) sqrt(eps/mu)/2
         real acc[3] = {0, 0, 0};
         CBEM_OMP(omp parallel for schedule(dynamic) reduction(+ : acc[:3]))
         for (int i = 0; i < ntheta; ++i) {
@@ -529,10 +528,10 @@ Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& 
                 const Vec3 xh(st * std::cos(ph), st * std::sin(ph), ct[i]); const CVec3 xc = cvec(xh);
                 const Multivector Ff = Pr * far_field_curved(me, hs, ks, xh);
                 CVec3 E; for (int c = 0; c < 3; ++c) E[c] = Ff.c[kVec[c]] / sea;
-                if (src == 0)
+                if (src_outside)
                     for (int ss : {+1, -1}) {
                         if (chiral && ss != s) continue;
-                        CVec3 a; for (int c = 0; c < 3; ++c) a[c] = real(ss) * eta * omega_ * p[c] + cplx(0, 1) * omega_ * md[c];
+                        CVec3 a; for (int c = 0; c < 3; ++c) a[c] = real(ss) * eta * omega * p[c] + cplx(0, 1) * omega * md[c];
                         const CVec3 xa = ccross(xc, a), xax = ccross(xa, xc);
                         const cplx f = ks * std::exp(-cplx(0, 1) * ks * dot(xh, r0)) / (8 * pi);
                         for (int c = 0; c < 3; ++c) E[c] += f * (real(ss) * xax[c] + cplx(0, 1) * xa[c]);
@@ -544,6 +543,13 @@ Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& 
         for (int c = 0; c < 3; ++c) Pi[c] += kw * acc[c];
     }
     return Vec3(Pi[0], Pi[1], Pi[2]);
+}
+
+Vec3 CurvedLayeredScatteringProblem::radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+    int src = 0; const std::vector<cplx> b = dipole_rhs(r0, p, md, &src);
+    std::vector<cplx> he = exterior_trace(h);
+    if (src == 0) { const std::vector<cplx> be = exterior_trace(b); for (std::size_t i = 0; i < he.size(); ++i) he[i] -= be[i]; }
+    return curved_radiated_momentum(exterior_mesh(), he, exterior_medium(), omega_, src == 0, r0, p, md, ntheta);
 }
 
 LayeredResult CurvedLayeredScatteringProblem::solve_full(const std::vector<cplx>& b, const SolveOptions& o) const {

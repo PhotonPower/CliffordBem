@@ -695,6 +695,70 @@ std::vector<NearFieldPoint> CurvedTwoPortProblem::dipole_near_field(const std::v
     return near_field_impl(h, std::vector<cplx>(24 * Ntot_), F, src, &f, pts, opt, region);
 }
 
+// --- Kraefte (v0.79) ---------------------------------------------------------------------------------------------------------------
+NearFieldEval CurvedTwoPortProblem::make_eval(const std::vector<cplx>& h, std::vector<cplx> be, std::shared_ptr<const IncidentField> inc, int src,
+                                              std::vector<cplx> fsrc, const NearFieldOptions& opt) const {
+    if (h.size() != size_) throw std::invalid_argument("CurvedTwoPortProblem: Loesungsvektor der Laenge unknowns() erwartet");
+    if (!inc) throw std::invalid_argument("CurvedTwoPortProblem: kein einfallendes Feld");
+    auto hp = std::make_shared<const std::vector<cplx>>(h);
+    auto bp = std::make_shared<const std::vector<cplx>>(std::move(be));
+    auto fp = std::make_shared<const std::vector<cplx>>(std::move(fsrc));
+    return [this, hp, bp, fp, inc, src, opt](const std::vector<Vec3>& pts) {
+        return near_field_impl(*hp, *bp, *inc, src, src == 0 ? nullptr : fp.get(), pts, opt, nullptr);
+    };
+}
+
+NearFieldEval CurvedTwoPortProblem::field_evaluator(const std::vector<cplx>& h, const std::vector<cplx>& be, std::shared_ptr<const IncidentField> inc,
+                                                    const NearFieldOptions& opt) const {
+    if (be.size() != 24 * Ntot_) throw std::invalid_argument("CurvedTwoPortProblem::field_evaluator: Spur auf exterior_mesh() erwartet");
+    return make_eval(h, be, std::move(inc), 0, {}, opt);
+}
+
+NearFieldEval CurvedTwoPortProblem::plane_wave_evaluator(const std::vector<cplx>& h, const Vec3& d0, const CVec3& p, const NearFieldOptions& opt) const {
+    const Vec3 d = d0 / norm(d0);
+    const std::vector<cplx> be = project_plane_wave_curved(outer_all_, plane_wave_incidence(outer_m_, omega_, d, p).k, outer_m_.eps, d, p);
+    return make_eval(h, be, std::make_shared<PlaneWaveField>(outer_m_, omega_, d, p), 0, {}, opt);
+}
+
+// Quelle des Dipols: im Aussenraum die Spur auf den Aussenflaechen (be), sonst die Spur auf dem Rand des Quellgebiets (fsrc)
+void CurvedTwoPortProblem::dipole_traces(const Vec3& r0, const IncidentField& F, const Medium& m, int src, std::vector<cplx>& be,
+                                         std::vector<cplx>& fsrc) const {
+    if (src == 0) { be = project_point_source_curved(outer_all_, F, m, r0); fsrc.clear(); return; }
+    be.assign(24 * Ntot_, cplx(0));
+    QuadraticMesh rm; std::vector<cplx> w; std::vector<real> sg;
+    region_data(src, std::vector<cplx>(size_, cplx(0)), rm, w, sg);
+    fsrc = project_point_source_curved(rm, F, m, r0);
+}
+
+NearFieldEval CurvedTwoPortProblem::dipole_field_evaluator(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                                           const NearFieldOptions& opt) const {
+    const int src = dipole_where(r0).region;
+    const Medium& m = region_medium_[static_cast<std::size_t>(src)];
+    auto F = std::make_shared<DipoleField>(m, omega_, r0, p, md);
+    std::vector<cplx> be, fsrc; dipole_traces(r0, *F, m, src, be, fsrc);
+    return make_eval(h, std::move(be), F, src, std::move(fsrc), opt);
+}
+
+Vec3 CurvedTwoPortProblem::emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) const {
+    const int src = dipole_where(r0).region;
+    const Medium& m = region_medium_[static_cast<std::size_t>(src)];
+    const DipoleField F(m, omega_, r0, p, md);
+    std::vector<cplx> be, fsrc; dipole_traces(r0, F, m, src, be, fsrc);
+    // Streufeld allein: Quelle ZeroField, Dipolspur abgezogen (aussen ueber be, sonst ueber fsrc)
+    const auto g = fields_with_gradients(make_eval(h, std::move(be), std::make_shared<ZeroField>(), src, std::move(fsrc), NearFieldOptions{}), {r0}, delta);
+    return emitter_force_from_gradient(g[0], m, omega_, p, md);
+}
+
+Vec3 CurvedTwoPortProblem::radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+    const int src = dipole_where(r0).region;
+    std::vector<cplx> he = exterior_trace(h);
+    if (src == 0) {
+        const auto f = project_point_source_curved(outer_all_, DipoleField(outer_m_, omega_, r0, p, md), outer_m_, r0);
+        for (std::size_t i = 0; i < he.size(); ++i) he[i] -= f[i];
+    }
+    return curved_radiated_momentum(outer_all_, he, outer_m_, omega_, src == 0, r0, p, md, ntheta);
+}
+
 double CurvedTwoPortProblem::hmatrix_bytes() const { double b = 0; for (auto& h : hms_) b += h->stats().bytes(); return b; }
 
 }  // namespace cbem

@@ -51,6 +51,7 @@
 #include "cbem/sources/curved_near_field.hpp"
 #include "cbem/sources/dipole.hpp"
 #include "cbem/sources/incident_field.hpp"
+#include "cbem/sources/optical_force.hpp"
 
 namespace cbem {
 
@@ -129,6 +130,19 @@ public:
     std::vector<NearFieldPoint> dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
                                                   const std::vector<Vec3>& pts, const NearFieldOptions& opt = curved_near_field_options(),
                                                   std::vector<int>* region = nullptr) const;
+    // Kraefte (v0.79), wie CurvedLayeredScatteringProblem (v0.71/v0.72): Feldauswerter fuer force_on_sphere, force_on_offset und
+    // fields_with_gradients (Gesamtfeld ueberall; Kopien von h und den Quellspuren, Verweis auf das Problem, das leben muss);
+    // field_evaluator fuer ein einfallendes Feld im Aussenraum (be: dessen Spur auf exterior_mesh()). emitter_force: Kraft auf
+    // einen Dipol aussen oder im Kern aus dem Streufeld (zentrale Differenzen mit Schritt delta) minus Rueckstoss;
+    // radiated_momentum: abgestrahlter Impuls je Helizitaetskanal. Impulsbilanz F_Koerper + F_em + Pi = 0 (Dipol aussen).
+    NearFieldEval field_evaluator(const std::vector<cplx>& h, const std::vector<cplx>& be, std::shared_ptr<const IncidentField> inc,
+                                  const NearFieldOptions& opt = curved_near_field_options()) const;
+    NearFieldEval plane_wave_evaluator(const std::vector<cplx>& h, const Vec3& d, const CVec3& p,
+                                       const NearFieldOptions& opt = curved_near_field_options()) const;
+    NearFieldEval dipole_field_evaluator(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{},
+                                         const NearFieldOptions& opt = curved_near_field_options()) const;
+    Vec3 emitter_force(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, real delta = 1e-3) const;
+    Vec3 radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 32) const;
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     void precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     std::size_t size() const { return size_; }
@@ -170,6 +184,9 @@ private:
     std::vector<NearFieldPoint> near_field_impl(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc, int src,
                                                 const std::vector<cplx>* fsrc, const std::vector<Vec3>& pts, const NearFieldOptions& opt,
                                                 std::vector<int>* region) const;
+    NearFieldEval make_eval(const std::vector<cplx>& h, std::vector<cplx> be, std::shared_ptr<const IncidentField> inc, int src,
+                            std::vector<cplx> fsrc, const NearFieldOptions& opt) const;
+    void dipole_traces(const Vec3& r0, const IncidentField& F, const Medium& m, int src, std::vector<cplx>& be, std::vector<cplx>& fsrc) const;
     void build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np);
     void setup_body(Body& Bd);
     void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const;

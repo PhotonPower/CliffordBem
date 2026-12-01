@@ -2089,6 +2089,10 @@ class CurvedTwoPortProblem:
         ...
     def apply(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         ...
+    def dipole_field_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        Feldauswerter bei Dipolanregung (Dipol aussen oder im Kern)
+        """
     def dipole_near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
         """
         Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)
@@ -2101,9 +2105,17 @@ class CurvedTwoPortProblem:
         """
         rechte Seite (Laenge unknowns) und Quellgebiet
         """
+    def emitter_force(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., delta: typing.SupportsFloat | typing.SupportsIndex = 0.001) -> _Vec3Like:
+        """
+        Kraft auf den Emitter (nur Streufeld; auch im chiralen Quellgebiet)
+        """
     def exterior_trace(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         """
         Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)
+        """
+    def field_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], incident: IncidentField, options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        Feldauswerter fuer ein einfallendes Feld des Kerns im Aussenraum; b = Spur auf exterior_mesh
         """
     def input_layers(self, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
@@ -2125,10 +2137,18 @@ class CurvedTwoPortProblem:
         """
         dasselbe fuer ein einfallendes Feld des Kerns; b = Spur auf exterior_mesh
         """
+    def plane_wave_evaluator(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], d: _Vec3Like, p: _CVec3Like, options: NearFieldOptions = ...) -> NearFieldEvaluator:
+        """
+        Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat
+        """
     def poles(self, l: typing.SupportsInt | typing.SupportsIndex = 0, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
     def precondition(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         ...
+    def radiated_momentum(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., ntheta: typing.SupportsInt | typing.SupportsIndex = 32) -> _Vec3Like:
+        """
+        abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)
+        """
     def region_base(self, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         """
         Gebiet des Kerns von Koerper b

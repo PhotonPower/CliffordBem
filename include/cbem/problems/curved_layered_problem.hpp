@@ -97,6 +97,15 @@ inline CurvedNearParams curved_layered_near_params() {
 DipoleRates curved_dipole_rates(const Multivector& Fs, const Medium& m, bool src_outside, const QuadraticMesh& me, const std::vector<cplx>& he,
                                 const Medium& ext, real omega, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta);
 
+// Kraft auf den Emitter aus dem Gradienten des Streufeldes am Dipolort (Quellmedium m): 1/2 Re[sum p_j grad E_s,j* + m_j grad H_s,j*]
+// minus Rueckstoss des freien Dipols (achiral (omega k^3/(12 pi)) Re(p x m*), chiral free_dipole_recoil), und abgestrahlter Impuls
+// aus der Spur he auf dem Rand me des Aussenraums (Quelle aussen: Streuanteil, src_outside; der freie Dipol wird je Kanal
+// addiert). Wie CurvedLayeredScatteringProblem::emitter_force / radiated_momentum (v0.79 herausgeloest, rechnen unveraendert;
+// gemeinsam mit CurvedTwoPortProblem).
+Vec3 emitter_force_from_gradient(const FieldGradient& g, const Medium& m, real omega, const CVec3& p, const CVec3& md);
+Vec3 curved_radiated_momentum(const QuadraticMesh& me, const std::vector<cplx>& he, const Medium& ext, real omega, bool src_outside, const Vec3& r0,
+                              const CVec3& p, const CVec3& md, int ntheta);
+
 class CurvedLayeredTransmissionOperator {
 public:
     struct Region {

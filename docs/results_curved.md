@@ -1630,3 +1630,29 @@ Elementgröße (sonst unter 2 % davon).
 
 Bei 320 Elementen liegt der Dipol außen radial bei +2,4 %, tangential bei +8,0 % (exakte Formulierung tangential +21 %).
 Mie-Werte bei r₀ = 1,15 mit `tools/mie_dipole.py: rates_mp` (die Reihe in doppelter Genauigkeit läuft dort über; braucht mpmath).
+
+## Kräfte im Zweitor (v0.79)
+
+Wie bei der exakten Formulierung (v0.71/v0.72) liefern Feldauswerter das Gesamtfeld überall (`plane_wave_evaluator`,
+`dipole_field_evaluator`, `field_evaluator` für ein Feld des Kerns im Außenraum); damit arbeiten `force_on_sphere`,
+`force_on_offset` und `fields_with_gradients`. `emitter_force` (Kraft auf einen Dipol außen oder im Kern aus dem Streufeld,
+zentrale Differenzen, minus Rückstoß des freien Dipols, auch chiral) und `radiated_momentum` (je Helizitätskanal) nutzen die
+aus `CurvedLayeredScatteringProblem` herausgelösten Funktionen `emitter_force_from_gradient` und `curved_radiated_momentum`;
+die exakte Formulierung rechnet damit bitgleich wie vorher (Dipol außen und in der Schale, magnetischer Anteil, achiraler und
+chiraler Außenraum).
+
+**Impulsbilanz** F_Körper + F_em + Π = 0 (relativ zum größten Term; 2 × 720 Elemente, Wasser außen, Dipol p = (1, i/2, 0,3);
+F_Körper über die Parallelfläche im Abstand 0,1 zur Außenfläche):
+
+| Fall | Dipol bei 1,3 | Dipol bei 1,5 |
+|---|---:|---:|
+| Goldkern mit Wasserschicht bis 1,05: Zweitor / exakt (Goldkugel) | 0,16 / 8,2·10⁻³ | 3,2·10⁻⁴ / 7,6·10⁻⁵ |
+| chirales Wasser (χ = 0,05), Glaskern mit Glasschicht: Zweitor / exakt | 0,93 / 0,96 | 3,0·10⁻³ / 3,0·10⁻³ |
+| Dipol im verlustfreien Kern (ε = 4, Glasschale bis 1,2): Kraft auf die Kugel r = 1,5 gegen −Π | – | 1,1·10⁻³ (Dipol bei (0,3, 0, 0,4)) |
+
+Die Bilanz ist für jedes Feld eine Identität, das außen die Maxwell-Gleichungen erfüllt; was fehlt, ist Quadratur. Bei 1,3 liegt
+die Parallelfläche der Zweitor-Geometrie nur 0,15 vom Dipol (der exakten Goldkugel 0,2), ihre Quadratur löst das Dipolfeld nicht
+auf – im chiralen Fall verfehlen beide Formulierungen die Bilanz gleich. Dass das Zweitor bei Gold und 1,3 stärker abweicht,
+passt zu v0.78: Seine Außenspur hat nahe am Dipol mehr feinskalige Anteile, deren Nahfeld die Quadratur der Fläche nicht
+auflöst. Mit 80 Elementen (Python-Test, Kugel R = 1,6 um eine Schale bis 1,2): Dipol bei 2,5 3,9·10⁻⁴ (exakt 1,8·10⁻⁴), bei
+1,9 8·10⁻³ (exakt 5·10⁻⁴; mit 32 statt 64 Winkelpunkten auf der Kugel R = 1,55 beide 8 %).

@@ -556,6 +556,31 @@ d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen 
                  return r;
              }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
              "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
+        // Kraefte (v0.79)
+        .def("plane_wave_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.plane_wave_evaluator(to_trace24(h, P.size() / 24, "h"), d, p, o); return e;
+             }, "h"_a, "d"_a, "p"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat")
+        .def("dipole_field_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                          const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.dipole_field_evaluator(to_trace24(h, P.size() / 24, "h"), r0, p, md, o); return e;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter bei Dipolanregung (Dipol aussen oder im Kern)")
+        .def("field_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const CArr& b, std::shared_ptr<IncidentField> inc,
+                                   const NearFieldOptions& o) {
+                 PyNearFieldEval e;
+                 e.f = P.field_evaluator(to_trace24(h, P.size() / 24, "h"), to_trace24(b, P.exterior_mesh().size(), "b"), inc, o);
+                 return e;
+             }, "h"_a, "b"_a, "incident"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter fuer ein einfallendes Feld des Kerns im Aussenraum; b = Spur auf exterior_mesh")
+        .def("emitter_force", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.emitter_force(hv, r0, p, md, delta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (nur Streufeld; auch im chiralen Quellgebiet)")
+        .def("radiated_momentum", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int nt) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.radiated_momentum(hv, r0, p, md, nt); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 32, "abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)")
         .def_property_readonly("regions", &CurvedTwoPortProblem::regions)
         .def("region_base", &CurvedTwoPortProblem::region_base, "b"_a = 0, "Gebiet des Kerns von Koerper b")
         .def("region_medium", &CurvedTwoPortProblem::region_medium, "r"_a)
