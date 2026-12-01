@@ -10,7 +10,8 @@
 // (6) Fernbloecke direkt in der psi-Basis (v0.50) gegen die Umrechnung der lambda-Bloecke;
 // (7) anisotrope Sauter-Schwab-Ordnungen (v0.53) gegen eine hohe isotrope Ordnung;
 // (8) H-Matrix in einfacher Genauigkeit (v0.56) gegen double;
-// (9) chirales Aussenmedium (v0.59) gegen Mie und Gegenproben.
+// (9) chirales Aussenmedium (v0.59) gegen Mie und Gegenproben;
+// (11) statische Nahanteile (v0.81), Zwischenspeicher (v0.82).
 #include <cstdio>
 
 #include "check.hpp"
@@ -323,7 +324,57 @@ static void test_chiral_host() {
     CHECK(std::abs(p / q - 1) < 1e-6, "Spiegelsymmetrie verletzt");
 }
 
+// (11) statische Nahanteile (v0.81): Nahbloecke aus A_0 ... A_3 und glattem Rest gegen die direkte Rechnung, sigma mit und ohne,
+//      wiederverwendete Anteile (Spektrum) bitgleich, zwei Koerper, Ablehnung eines fremden Netzes
+static void test_static_split() {
+    const QuadraticMesh m = quadratic_icosphere(4);
+    const auto st = curved_near_static(m);
+    CurvedNearParams off; off.static_split = false;
+    for (cplx k : {cplx(0.5), 0.5 * std::sqrt(cplx(-11, 1.2)), cplx(1.5)}) {
+        const CurvedKernelEntries D(m, k, EntryParams{}, off), S(m, k, st);
+        real emax = 0;
+        for (std::size_t i = 0; i < m.size(); ++i)
+            for (std::size_t j : st->nb[i]) {
+                const CurvedBlock a = D.block(i, j), b = S.block(i, j);
+                real e = 0, r = 0;
+                for (int c = 0; c < 9; ++c) for (int q = 0; q < kCurvedComps; ++q) { e += std::norm(a[c][q] - b[c][q]); r += std::norm(a[c][q]); }
+                emax = std::max(emax, std::sqrt(e / r));
+            }
+        std::printf("  (11) statische Nahanteile, k = %.2f%+.2fi: Nahbloecke gegen direkt max. %.1e (%zu Paare)\n", k.real(), k.imag(), emax, st->pairs());
+        CHECK(emax < 3e-6, "Nahbloecke aus statischen Anteilen weichen ab: %.1e", emax);   // gemessen <= 1,1e-6 (320 Elemente)
+    }
+    const Medium gold{cplx(-11, 1.2), 1.0, 0.0}, water{1.7689, 1.0, 0.0};
+    const Vec3 d(0, 0, 1); const CVec3 px{1.0, 0.0, 0.0};
+    SolveOptions so; so.tol = 1e-10;
+    const real sd = CurvedScatteringProblem({m}, {gold}, 0.5, water, curved_hmatrix_params(), {}, off).solve_plane_wave(d, px, so).sigma_ext;
+    const CurvedScatteringProblem S({m}, {gold}, 0.5, water);
+    const real ss = S.solve_plane_wave(d, px, so).sigma_ext;
+    const real sr = CurvedScatteringProblem({m}, {gold}, 0.5, water, curved_hmatrix_params(), {}, {}, S.near_static()).solve_plane_wave(d, px, so).sigma_ext;
+    // wiederverwendet: dieselben Eintraege; gleich bis auf die Summationsreihenfolge des H-Matrix-Produkts mit mehreren Threads
+    std::printf("  (11) Goldkugel in Wasser: sigma statisch gegen direkt %.1e, wiederverwendete Anteile %.1e\n", std::abs(ss / sd - 1), std::abs(sr / ss - 1));
+    CHECK(std::abs(ss / sd - 1) < 1e-6 && std::abs(sr / ss - 1) < 1e-10, "sigma mit statischen Nahanteilen weicht ab");
+    // zwei Koerper: Teile der statischen Anteile der Vereinigung fuer die Innenoperatoren
+    const QuadraticMesh a = translated(quadratic_icosphere(3), Vec3(-1.2, 0, 0)), b = translated(quadratic_icosphere(3), Vec3(1.2, 0, 0));
+    const real t1 = CurvedScatteringProblem({a, b}, {gold, gold}, 0.5, water).solve_plane_wave(d, px, so).sigma_ext;
+    const real t0 = CurvedScatteringProblem({a, b}, {gold, gold}, 0.5, water, curved_hmatrix_params(), {}, off).solve_plane_wave(d, px, so).sigma_ext;
+    std::printf("  (11) zwei Goldkugeln: sigma statisch gegen direkt %.1e\n", std::abs(t1 / t0 - 1));
+    CHECK(std::abs(t1 / t0 - 1) < 1e-6, "zwei Koerper mit statischen Nahanteilen weichen ab");
+    bool thrown = false;
+    try { CurvedKernelEntries X(quadratic_icosphere(3), 0.5, st); } catch (const std::invalid_argument&) { thrown = true; }
+    CHECK(thrown, "statische Nahanteile eines fremden Netzes nicht abgelehnt");
+    // Zwischenspeicher (v0.82): zwei Wellenlaengen, einmal gerechnet; Ergebnis wie ohne Speicher
+    auto cache = std::make_shared<CurvedNearCache>();
+    for (real om : {0.45, 0.5}) {
+        const real a1 = CurvedScatteringProblem({m}, {gold}, om, water, curved_hmatrix_params(), {}, {}, nullptr, cache).solve_plane_wave(d, px, so).sigma_ext;
+        const real a0 = CurvedScatteringProblem({m}, {gold}, om, water).solve_plane_wave(d, px, so).sigma_ext;
+        CHECK(std::abs(a1 / a0 - 1) < 1e-10, "Zwischenspeicher aendert das Ergebnis: %.1e", a1 / a0 - 1);
+    }
+    std::printf("  (11) Zwischenspeicher, zwei Wellenlaengen: %zu Netz, %zu Treffer\n", cache->size(), cache->hits());
+    CHECK(cache->size() == 1 && cache->misses() == 1 && cache->hits() == 1, "Zwischenspeicher: %zu / %zu / %zu", cache->size(), cache->misses(), cache->hits());
+}
+
 int main() {
+    test_static_split();
     test_point_aca();
     test_chiral_host();
     test_single_precision();

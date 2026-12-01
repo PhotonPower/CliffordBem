@@ -5,6 +5,7 @@
 #include "cbem/geometry/gmsh_io.hpp"
 #include "cbem/problems/curved_layered_problem.hpp"
 #include "cbem/problems/curved_problem.hpp"
+#include "cbem/problems/curved_twoport_problem.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
 #include "cbem/sources/curved_near_field.hpp"
 
@@ -106,7 +107,37 @@ Tangentialdreieck, Gauss 5 x 5 an den Blaettern (outer_rule = correction_rule = 
                "duenne Schichten (v0.62): Randabstand fuer Teilstuecke auf einer Seite der Flaeche, Abstaende zur gekruemmten Flaeche")
         .field("polar_radial", &CurvedNearParams::polar_radial, "Korrektur in Polarkoordinaten (v0.63): Gauss-Punkte radial (0 = adaptiv)")
         .field("polar_angular", &CurvedNearParams::polar_angular, "Korrektur in Polarkoordinaten: Gauss-Punkte entlang der Kanten")
-        .field("polar_below", &CurvedNearParams::polar_below, "polar nur fuer Punkte naeher als polar_below * h_max am Element");
+        .field("polar_below", &CurvedNearParams::polar_below, "polar nur fuer Punkte naeher als polar_below * h_max am Element")
+        .field("static_split", &CurvedNearParams::static_split,
+               "Nahpaare aus statischen Anteilen und glattem Rest (v0.81; False: direkt wie bis v0.80)");
+
+    py::class_<CurvedNearStatic, std::shared_ptr<CurvedNearStatic>>(m, "CurvedNearStatic", R"doc(
+Statische (von k unabhaengige) Nahanteile eines quadratischen Netzes (v0.81): je Nahpaar A_0 ... A_3 aus
+Phi_k n = A_0 - ik A_1 + k^2 A_2 - (ik)^3/2 A_3 + glatter Rest. Einmal je Netz gerechnet; fuer ein Spektrum an
+CurvedScatteringProblem(..., near_static=...) uebergeben (gleiche EntryParams/CurvedNearParams).
+)doc")
+        .def_property_readonly("elements", [](const CurvedNearStatic& s) { return s.elements; })
+        .def_property_readonly("pairs", &CurvedNearStatic::pairs)
+        .def_property_readonly("seconds", [](const CurvedNearStatic& s) { return s.seconds; })
+        .def_property_readonly("with_a4", &CurvedNearStatic::with_a4);
+    m.def("curved_near_static", [](const QuadraticMesh& q, const EntryParams& ep, const CurvedNearParams& np, bool a4) {
+              return std::const_pointer_cast<CurvedNearStatic>(nogil([&] { return curved_near_static(q, ep, np, a4); }));
+          }, "mesh"_a, "entries"_a = EntryParams{}, "near"_a = CurvedNearParams{}, "with_a4"_a = false,
+          "statische Nahanteile eines Netzes (v0.81); fuer Spektren einmal rechnen und an CurvedScatteringProblem uebergeben");
+    py::class_<CurvedNearCache, std::shared_ptr<CurvedNearCache>>(m, "CurvedNearCache", R"doc(
+Zwischenspeicher statischer Nahanteile (v0.82): je Netz und Quadraturparametern einmal gerechnet. Fuer ein Spektrum denselben
+Speicher an jedes Problem uebergeben (near_cache=...): CurvedScatteringProblem, CurvedLayeredScatteringProblem,
+CurvedTwoPortProblem. Ab der zweiten Wellenlaenge entfaellt die Nahquadratur.
+)doc")
+        .def(py::init<>())
+        .def("get", [](CurvedNearCache& c, const QuadraticMesh& q, const EntryParams& ep, const CurvedNearParams& np) {
+                 return std::const_pointer_cast<CurvedNearStatic>(nogil([&] { return c.get(q, ep, np); }));
+             }, "mesh"_a, "entries"_a = EntryParams{}, "near"_a = CurvedNearParams{}, "vorhandene oder neu gerechnete Anteile")
+        .def("__len__", &CurvedNearCache::size)
+        .def_property_readonly("hits", &CurvedNearCache::hits)
+        .def_property_readonly("misses", &CurvedNearCache::misses)
+        .def_property_readonly("seconds", &CurvedNearCache::seconds)
+        .def("clear", &CurvedNearCache::clear);
 
     py::class_<CurvedKernelEntries>(m, "CurvedKernelEntries", "Eintraege gekruemmter Elemente: je Elementpaar (3, 3, 7), Komponenten [1, e1, e2, e3, e12, e13, e23]")
         .def(py::init<const QuadraticMesh&, cplx, EntryParams, CurvedNearParams>(), "mesh"_a, "k"_a, "params"_a = EntryParams{},
@@ -246,20 +277,21 @@ mehrere Koerper (auch chiral), achirales Aussenmedium. Kugel mit 320 Elementen: 
 konstant: 5,7 % bei Glas, 7,3 % bei Gold); Konvergenz etwa O(h^4) (docs/results_curved.md).
 )doc")
         .def(py::init([](const std::vector<QuadraticMesh>& bodies, const std::vector<Medium>& media, real omega, const Medium& outer,
-                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np) {
+                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np, std::shared_ptr<CurvedNearStatic> st,
+                         std::shared_ptr<CurvedNearCache> nc) {
                  if (bodies.empty() || bodies.size() != media.size()) throw py::value_error("je Koerper ein Medium erwartet");
-                 return nogil([&] { return std::make_unique<CurvedScatteringProblem>(bodies, media, omega, outer, hp, ep, np); });
+                 return nogil([&] { return std::make_unique<CurvedScatteringProblem>(bodies, media, omega, outer, hp, ep, np, st, nc); });
              }),
              "bodies"_a, "media"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
-             "near"_a = CurvedNearParams{})
+             "near"_a = CurvedNearParams{}, "near_static"_a = nullptr, "near_cache"_a = nullptr)
         .def(py::init([](const QuadraticMesh& body, const Medium& medium, real omega, const Medium& outer, const HMatrixParams& hp,
-                         const EntryParams& ep, const CurvedNearParams& np) {
+                         const EntryParams& ep, const CurvedNearParams& np, std::shared_ptr<CurvedNearStatic> st, std::shared_ptr<CurvedNearCache> nc) {
                  return nogil([&] {
-                     return std::make_unique<CurvedScatteringProblem>(std::vector<QuadraticMesh>{body}, std::vector<Medium>{medium}, omega, outer, hp, ep, np);
+                     return std::make_unique<CurvedScatteringProblem>(std::vector<QuadraticMesh>{body}, std::vector<Medium>{medium}, omega, outer, hp, ep, np, st, nc);
                  });
              }),
              "body"_a, "medium"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
-             "near"_a = CurvedNearParams{})
+             "near"_a = CurvedNearParams{}, "near_static"_a = nullptr, "near_cache"_a = nullptr)
         .def("solve_plane_wave", &CurvedScatteringProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
              py::call_guard<py::gil_scoped_release>())
         .def("solve_rhs", [](const CurvedScatteringProblem& P, const CArr& b, const SolveOptions& o) {
@@ -270,7 +302,9 @@ konstant: 5,7 % bei Glas, 7,3 % bei Gold); Konvergenz etwa O(h^4) (docs/results_
         .def_property_readonly("body_begin", &CurvedScatteringProblem::body_begin)
         .def_property_readonly("unknowns", &CurvedScatteringProblem::unknowns)
         .def_property_readonly("hmatrix_bytes", &CurvedScatteringProblem::hmatrix_bytes)
-        .def_property_readonly("near_seconds", &CurvedScatteringProblem::near_seconds);
+        .def_property_readonly("near_seconds", &CurvedScatteringProblem::near_seconds)
+        .def_property_readonly("near_static", [](const CurvedScatteringProblem& P) { return std::const_pointer_cast<CurvedNearStatic>(P.near_static()); },
+                               "statische Nahanteile der Vereinigung aller Koerper (fuer weitere Wellenlaengen; v0.81)");
 
     // geschichtete Koerper (v0.62)
     m.def("offset_surface", [](const QuadraticMesh& q, real d) { return nogil([&] { return offset_surface(q, d); }); }, "mesh"_a, "d"_a,
@@ -326,10 +360,12 @@ gegen Aden-Kerker 2e-6 (d = 0,2) bis 2,5e-5 (duenne Schichten bis d = 0,01), die
 ohne Schicht auf 2e-4 (konstante Dichten 0,3-0,9 % bzw. 1-2 % gegen eine neutrale Vergleichsrechnung). Duenne Schichten
 kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62: 440 s).
 )doc")
-        .def(py::init([](const CurvedLayeredGeometry& g, real omega, const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np) {
-                 return nogil([&] { return std::make_unique<CurvedLayeredScatteringProblem>(g, omega, hp, ep, np); });
+        .def(py::init([](const CurvedLayeredGeometry& g, real omega, const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np,
+                         std::shared_ptr<CurvedNearCache> nc) {
+                 return nogil([&] { return std::make_unique<CurvedLayeredScatteringProblem>(g, omega, hp, ep, np, nc); });
              }),
-             "geometry"_a, "omega"_a, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{}, "near"_a = curved_layered_near_params())
+             "geometry"_a, "omega"_a, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{}, "near"_a = curved_layered_near_params(),
+             "near_cache"_a = nullptr)
         .def("solve_plane_wave", &CurvedLayeredScatteringProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
              py::call_guard<py::gil_scoped_release>())
         .def("solve_rhs", [](const CurvedLayeredScatteringProblem& P, const CArr& b, const SolveOptions& o) {
@@ -449,6 +485,158 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
         .def_property_readonly("unknowns", &CurvedLayeredScatteringProblem::unknowns)
         .def_property_readonly("hmatrix_bytes", &CurvedLayeredScatteringProblem::hmatrix_bytes)
         .def_property_readonly("near_seconds", &CurvedLayeredScatteringProblem::near_seconds);
+
+    // --- Zweitor auf gekruemmten Elementen (v0.76) ------------------------------------------------------------------------------
+    py::class_<CurvedTwoPortBody>(m, "CurvedTwoPortBody", "Koerper fuer das gekruemmte Zweitor: Flaechen Gamma_0 (Kern) ... Gamma_L (aussen)")
+        .def(py::init([](const std::vector<QuadraticMesh>& s, const Medium& core, const std::vector<Coating>& l) {
+                 if (s.size() != l.size() + 1) throw py::value_error("CurvedTwoPortBody: len(surfaces) = len(layers) + 1 erwartet");
+                 return CurvedTwoPortBody{s, core, l};
+             }),
+             "surfaces"_a, "core"_a, "layers"_a)
+        .def_property("surfaces", [](const CurvedTwoPortBody& b) { return b.surfaces; },
+                      [](CurvedTwoPortBody& b, std::vector<QuadraticMesh> s) { b.surfaces = std::move(s); })
+        .def_readwrite("core", &CurvedTwoPortBody::core)
+        .def_property("layers", [](const CurvedTwoPortBody& b) { return b.layers; },
+                      [](CurvedTwoPortBody& b, std::vector<Coating> l) { b.layers = std::move(l); });
+
+    py::class_<CurvedTwoPortProblem>(m, "CurvedTwoPortProblem", R"doc(
+Beschichtete Koerper als Zweitor auf gekruemmten Elementen (v0.76): E_2 nur auf der Aussenflaeche, E_1 nur auf der
+Kernflaeche, jede Schicht ueber u_top - u_bot = tanh(d B_G / 2)(u_top + u_bot) mit der Galerkin-Matrix B_G des Erzeugers
+d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen dicht liegenden Flaechen; beliebige Dicke
+(dicke Schichten werden nach der Kruemmung unterteilt, TwoPortOptions.split).
+)doc")
+        .def(py::init([](const QuadraticMesh& core_s, const Medium& core, const std::vector<Coating>& l, real omega, const Medium& outer,
+                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np, const TwoPortOptions& opt,
+                         std::shared_ptr<CurvedNearCache> nc) {
+                 if (l.empty()) throw py::value_error("mindestens eine Schicht erwartet");
+                 return nogil([&] { return std::make_unique<CurvedTwoPortProblem>(core_s, core, l, omega, outer, hp, ep, np, opt, nc); });
+             }),
+             "core_surface"_a, "core"_a, "layers"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(),
+             "entries"_a = EntryParams{}, "near"_a = CurvedNearParams{}, "options"_a = TwoPortOptions{}, "near_cache"_a = nullptr,
+             "ein Koerper, Schichtflaechen als Parallelflaechen der Kernflaeche")
+        .def(py::init([](const std::vector<CurvedTwoPortBody>& b, real omega, const Medium& outer, const HMatrixParams& hp, const EntryParams& ep,
+                         const CurvedNearParams& np, const TwoPortOptions& opt, std::shared_ptr<CurvedNearCache> nc) {
+                 if (b.empty()) throw py::value_error("mindestens ein Koerper erwartet");
+                 return nogil([&] { return std::make_unique<CurvedTwoPortProblem>(b, omega, outer, hp, ep, np, opt, nc); });
+             }),
+             "bodies"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
+             "near"_a = CurvedNearParams{}, "options"_a = TwoPortOptions{}, "near_cache"_a = nullptr,
+             "Koerper mit eigenen Flaechen (z. B. konzentrische quadratic_icosphere)")
+        .def_static("layer_surfaces", [](const QuadraticMesh& core, const std::vector<Coating>& l) {
+                        return nogil([&] { return CurvedTwoPortProblem::layer_surfaces(core, l); });
+                    }, "core_surface"_a, "layers"_a, "Parallelflaechen Gamma_0 ... Gamma_L zu den Schichtdicken")
+        .def("solve_plane_wave", &CurvedTwoPortProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>())
+        .def("solve_rhs", [](const CurvedTwoPortProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.exterior_mesh().size(), "b");
+                 return nogil([&] { return P.solve_rhs(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{}, "einfallende Spur auf exterior_mesh (z. B. project_incident_curved); Aussenspur = r.h[:24 N]")
+        .def_property_readonly("exterior_mesh", &CurvedTwoPortProblem::exterior_mesh, py::return_value_policy::reference_internal,
+                               "Vereinigung der Aussenflaechen")
+        .def("exterior_trace", [](const CurvedTwoPortProblem& P, const CArr& h) {
+                 if (static_cast<std::size_t>(h.size()) != P.size()) throw py::value_error("h: Laenge unknowns erwartet");
+                 std::vector<cplx> hv(h.data(), h.data() + h.size());
+                 return to_numpy(P.exterior_trace(hv));
+             }, "h"_a, "Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)")
+        .def_property_readonly("exterior_medium", &CurvedTwoPortProblem::exterior_medium)
+        // Felder in Kern und Schichten (v0.77)
+        .def("near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, d, p, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "d"_a, "p"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld an beliebigen Punkten, auch in Kern und Schichten (ebene Welle; dict wie exterior_near_field_curved und 'region')")
+        .def("near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const CArr& b, const IncidentField& inc, const RArr& pts,
+                              const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto bv = to_trace24(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, bv, inc, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "dasselbe fuer ein einfallendes Feld des Kerns; b = Spur auf exterior_mesh")
+        .def("region_representation", [](const CurvedTwoPortProblem& P, int region, const CArr& h, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 return multivectors_to_numpy(nogil([&] { return P.region_representation(region, hv, x, o); }));
+             }, "region"_a, "h"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Cauchy-Darstellung von Kern oder Schicht (M x 8); ausserhalb des Gebiets null bis auf Diskretisierungs- und Modellfehler")
+        .def("locate", [](const CurvedTwoPortProblem& P, const RArr& pts) {
+                 auto x = to_points(pts);
+                 const auto reg = nogil([&] { return P.locate(x); });
+                 return py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+             }, "points"_a, "Gebiet je Punkt: 0 aussen, region_base(b) Kern, region_base(b) + 1 + i Schicht i")
+        // Dipole (v0.78)
+        .def("dipole_rhs", [](const CurvedTwoPortProblem& P, const Vec3& r0, const CVec3& p, const CVec3& md) {
+                 int reg = 0;
+                 auto b = nogil([&] { return P.dipole_rhs(r0, p, md, &reg); });
+                 return py::make_tuple(to_numpy(b), reg);
+             }, "r0"_a, "p"_a, "md"_a = CVec3{}, "rechte Seite (Laenge unknowns) und Quellgebiet")
+        .def("solve_dipole", &CurvedTwoPortProblem::solve_dipole, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>(), "Dipol aussen, im Kern oder in einer Schicht (v0.78)")
+        .def("solve_full", [](const CurvedTwoPortProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.size() / 24, "b");
+                 return nogil([&] { return P.solve_full(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{}, "beliebige rechte Seite der Laenge unknowns (z. B. dipole_rhs)")
+        .def("dipole_rates", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.dipole_rates(hv, r0, p, md, ntheta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 40,
+             "Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets (strahlend: Fernfeld im Aussenraum)")
+        .def("dipole_near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                     const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.dipole_near_field(hv, r0, p, md, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
+        // Kraefte (v0.79)
+        .def("plane_wave_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.plane_wave_evaluator(to_trace24(h, P.size() / 24, "h"), d, p, o); return e;
+             }, "h"_a, "d"_a, "p"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat")
+        .def("dipole_field_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                          const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.dipole_field_evaluator(to_trace24(h, P.size() / 24, "h"), r0, p, md, o); return e;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter bei Dipolanregung (Dipol aussen oder im Kern)")
+        .def("field_evaluator", [](const CurvedTwoPortProblem& P, const CArr& h, const CArr& b, std::shared_ptr<IncidentField> inc,
+                                   const NearFieldOptions& o) {
+                 PyNearFieldEval e;
+                 e.f = P.field_evaluator(to_trace24(h, P.size() / 24, "h"), to_trace24(b, P.exterior_mesh().size(), "b"), inc, o);
+                 return e;
+             }, "h"_a, "b"_a, "incident"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter fuer ein einfallendes Feld des Kerns im Aussenraum; b = Spur auf exterior_mesh")
+        .def("emitter_force", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.emitter_force(hv, r0, p, md, delta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (nur Streufeld; auch im chiralen Quellgebiet)")
+        .def("radiated_momentum", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int nt) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.radiated_momentum(hv, r0, p, md, nt); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 32, "abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)")
+        .def_property_readonly("regions", &CurvedTwoPortProblem::regions)
+        .def("region_base", &CurvedTwoPortProblem::region_base, "b"_a = 0, "Gebiet des Kerns von Koerper b")
+        .def("region_medium", &CurvedTwoPortProblem::region_medium, "r"_a)
+        .def("apply", [](const CurvedTwoPortProblem& P, const CArr& x) {
+            return apply_checked(P.size(), x, [&](const std::vector<cplx>& a, std::vector<cplx>& y) { P.apply(a, y); });
+        }, "x"_a)
+        .def("precondition", [](const CurvedTwoPortProblem& P, const CArr& x) {
+            return apply_checked(P.size(), x, [&](const std::vector<cplx>& a, std::vector<cplx>& y) { P.precondition(a, y); });
+        }, "x"_a)
+        .def("__len__", &CurvedTwoPortProblem::size)
+        .def_property_readonly("unknowns", &CurvedTwoPortProblem::size)
+        .def_property_readonly("bodies", &CurvedTwoPortProblem::bodies)
+        .def("layers", &CurvedTwoPortProblem::layers, "b"_a = 0, "Zahl der Schichten nach der Unterteilung")
+        .def("input_layers", &CurvedTwoPortProblem::input_layers, "b"_a = 0)
+        .def("poles", &CurvedTwoPortProblem::poles, "l"_a = 0, "b"_a = 0)
+        .def("spectral_radius", &CurvedTwoPortProblem::spectral_radius, "l"_a = 0, "b"_a = 0, "Spektralradius von B_G (Schaetzung)")
+        .def_property_readonly("precond_steps", &CurvedTwoPortProblem::precond_steps, "innere Schritte des Vorkonditionierers (0: nur lokal; v0.80)")
+        .def_property_readonly("mean_inner_iterations", &CurvedTwoPortProblem::mean_inner_iterations)
+        .def_property_readonly("hmatrix_bytes", &CurvedTwoPortProblem::hmatrix_bytes);
 }
 
 }  // namespace cbem::py_bind

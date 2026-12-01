@@ -22,8 +22,12 @@ cplx forward_amplitude_curved(const QuadraticMesh& m, const std::vector<cplx>& h
 
 class CurvedScatteringProblem {
 public:
+    // near_static (v0.81): statische Nahanteile der Vereinigung aller Koerper (curved_near_static(mesh(), ep, np)), z. B. aus einer
+    // frueheren Wellenlaenge (near_static()); ohne werden sie hier einmal gerechnet und von Aussen- und Innenoperatoren geteilt.
+    // near_cache (v0.82): Zwischenspeicher fuer alle Wellenlaengen eines Spektrums (statt near_static)
     CurvedScatteringProblem(const std::vector<QuadraticMesh>& bodies, const std::vector<Medium>& media, real omega, Medium outer = {},
-                            HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {}, CurvedNearParams np = {});
+                            HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {}, CurvedNearParams np = {},
+                            std::shared_ptr<const CurvedNearStatic> near_static = nullptr, std::shared_ptr<CurvedNearCache> near_cache = nullptr);
     PlaneWaveResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
     PlaneWaveResult solve_rhs(const std::vector<cplx>& b, const SolveOptions& o = {}) const;
     const QuadraticMesh& mesh() const { return all_; }
@@ -32,7 +36,10 @@ public:
     std::size_t unknowns() const { return T_->size(); }
     double hmatrix_bytes() const;
     double near_seconds() const;
+    // statische Nahanteile der Vereinigung (fuer weitere Wellenlaengen desselben Netzes; leer bei np.static_split = false)
+    std::shared_ptr<const CurvedNearStatic> near_static() const { return st_; }
 private:
+    std::shared_ptr<const CurvedNearStatic> st_;
     std::vector<QuadraticMesh> parts_;
     QuadraticMesh all_;
     std::vector<std::size_t> begin_;

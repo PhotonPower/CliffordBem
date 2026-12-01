@@ -1,3 +1,4 @@
+#include <memory>
 #include "cbem/assembly/curved_entries.hpp"
 
 #include <algorithm>
@@ -81,7 +82,11 @@ CurvedKernelEntries::CurvedKernelEntries(const QuadraticMesh& mesh, cplx k, Entr
                 psiw_[t * q7_.q + p][a] = q7_.weights(t)[p] * s;
             }
     if (np_.polar_radial > 0) { gauss_legendre01(np_.polar_radial, pr_x_, pr_w_); gauss_legendre01(np_.polar_angular, pa_x_, pa_w_); }
-    if (prm_.cache_near) build_near_cache();
+    if (prm_.cache_near) {
+        if (np_.static_split) st_ = curved_near_static(mesh, prm_, np_);   // eigene statische Anteile (nach dem Aufbau freigegeben)
+        build_near_cache();
+        st_.reset();
+    }
 }
 
 std::vector<Vec3> CurvedKernelEntries::index_points() const {
@@ -166,21 +171,129 @@ CurvedBlock CurvedKernelEntries::to_psi(std::size_t i, std::size_t j, const Curv
     return R;
 }
 
-void CurvedKernelEntries::build_near_cache() {
-    auto t0 = std::chrono::steady_clock::now();
+CurvedKernelEntries::CurvedKernelEntries(const QuadraticMesh& mesh, cplx k, std::shared_ptr<const CurvedNearStatic> st, EntryParams prm,
+                                         CurvedNearParams np)
+    : CurvedKernelEntries(mesh, k, [&] { EntryParams p = prm; p.cache_near = false; return p; }(), np) {
+    prm_ = prm;
+    if (!st) throw std::invalid_argument("CurvedKernelEntries: keine statischen Nahanteile");
+    if (st->elements != mesh.size() || std::abs(st->checksum - curved_mesh_checksum(mesh)) > 1e-9 * (1 + std::abs(st->checksum)))
+        throw std::invalid_argument("CurvedKernelEntries: statische Nahanteile gehoeren zu einem anderen Netz");
+    if (!same_near_quadrature(st->prm, st->np, prm, np))
+        throw std::invalid_argument("CurvedKernelEntries: statische Nahanteile mit anderen Quadraturparametern");
+    st_ = std::move(st);
+    if (prm_.cache_near) build_near_cache();
+}
+
+bool same_near_quadrature(const EntryParams& a, const CurvedNearParams& x, const EntryParams& b, const CurvedNearParams& y) {
+    return a.ss_order == b.ss_order && x.outer_ratio == y.outer_ratio && x.inner_ratio == y.inner_ratio && x.outer_depth == y.outer_depth &&
+           x.inner_depth == y.inner_depth && x.subtract == y.subtract && x.subtract_outer_ratio == y.subtract_outer_ratio &&
+           x.correction_ratio == y.correction_ratio && x.outer_rule == y.outer_rule && x.correction_rule == y.correction_rule &&
+           x.ss_orders == y.ss_orders && x.adapt_to_boundary == y.adapt_to_boundary && x.polar_radial == y.polar_radial &&
+           x.polar_angular == y.polar_angular && x.polar_below == y.polar_below;
+}
+
+std::shared_ptr<const CurvedNearStatic> curved_near_static_part(const CurvedNearStatic& st, const QuadraticMesh& part, std::size_t begin) {
+    const std::size_t n = part.size();
+    if (begin + n > st.elements) throw std::invalid_argument("curved_near_static_part: Teil ausserhalb des Netzes");
+    auto out = std::make_shared<CurvedNearStatic>();
+    out->elements = n; out->checksum = curved_mesh_checksum(part); out->prm = st.prm; out->np = st.np;
+    out->nb.resize(n); out->P.resize(n); if (st.with_a4()) out->A4.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t gi = begin + i;
+        for (std::size_t a = 0; a < st.nb[gi].size(); ++a) {
+            const std::size_t gj = st.nb[gi][a];
+            if (gj < begin || gj >= begin + n) continue;
+            out->nb[i].push_back(gj - begin); out->P[i].push_back(st.P[gi][a]);
+            if (st.with_a4()) out->A4[i].push_back(st.A4[gi][a]);
+        }
+    }
+    return out;
+}
+
+std::shared_ptr<const CurvedNearStatic> CurvedNearCache::get(const QuadraticMesh& mesh, const EntryParams& ep, const CurvedNearParams& np) {
+    const real cs = curved_mesh_checksum(mesh);
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& it : items_)
+        if (it->elements == mesh.size() && std::abs(it->checksum - cs) <= 1e-9 * (1 + std::abs(cs)) && same_near_quadrature(it->prm, it->np, ep, np)) {
+            ++hits_; return it;
+        }
+    ++misses_;
+    items_.push_back(curved_near_static(mesh, ep, np));
+    return items_.back();
+}
+void CurvedNearCache::put(std::shared_ptr<const CurvedNearStatic> st) { std::lock_guard<std::mutex> lk(mu_); if (st) items_.push_back(std::move(st)); }
+std::size_t CurvedNearCache::size() const { std::lock_guard<std::mutex> lk(mu_); return items_.size(); }
+std::size_t CurvedNearCache::hits() const { std::lock_guard<std::mutex> lk(mu_); return hits_; }
+std::size_t CurvedNearCache::misses() const { std::lock_guard<std::mutex> lk(mu_); return misses_; }
+double CurvedNearCache::seconds() const { std::lock_guard<std::mutex> lk(mu_); double t = 0; for (const auto& it : items_) t += it->seconds; return t; }
+void CurvedNearCache::clear() { std::lock_guard<std::mutex> lk(mu_); items_.clear(); hits_ = misses_ = 0; }
+
+real curved_mesh_checksum(const QuadraticMesh& m) {
+    real s = 0; std::size_t c = 0;
+    for (const Vec3& p : m.flat.P) s += (++c % 7 + 1) * (p.x + 2 * p.y + 3 * p.z);
+    for (const auto& M : m.mid) for (const Vec3& p : M) s += (++c % 5 + 1) * (3 * p.x + p.y + 2 * p.z);
+    return s + static_cast<real>(m.flat.T.size());
+}
+
+namespace {
+// Rest R_k = Phi_k n - A_0 - (-ik) A_1 - k^2 A_2 (s, v); fuer |k| r < 0,5 als Reihe (keine Ausloeschung)
+KernelValue kernel_rest(const Vec3& z, cplx k, bool a4) {
+    const real r = norm(z);
+    const cplx ik = cplx(0, 1) * k;
+    if (r == 0) return {-(ik * ik) / (4 * pi), -(ik * ik * ik) / (12 * pi)};   // Grenzwerte (n = 1 bzw. n = 3 der Reihen)
+    if (std::abs(k) * r < 0.5) {
+        // Rest der Reihen: s ohne n = 0, 2; v ohne n = 2 (und n = 4 mit A_4)
+        cplx s = 0, v = 0, t = ik;                                       // t = (ik)^n r^{n-1} / n! fuer n = 1
+        const real ir2 = 1 / (r * r);
+        for (int n = 1; n <= 24; ++n) {
+            if (n != 2) s += ik * t;
+            if (n >= 3 && !(a4 && n == 4)) v += static_cast<real>(n - 1) * t * ir2;
+            t *= ik * r / static_cast<real>(n + 1);
+        }
+        return {-s / (4 * pi), -v / (4 * pi)};
+    }
+    const cplx e = std::exp(ik * r), ik3 = ik * ik * ik, ik4 = ik3 * ik;
+    return {-ik * (e - 1.0) / (4 * pi * r) + ik3 * r / (8 * pi),
+            (e * (1.0 - ik * r) - 1.0) / (4 * pi * r * r * r) - k * k / (8 * pi * r) + (a4 ? ik4 * r / (32 * pi) : cplx(0))};
+}
+}  // namespace
+
+CurvedBlock CurvedKernelEntries::block_remainder(std::size_t i, std::size_t j) const {
+    CurvedBlock K = zero_block();
+    const int nq = q7_.q;
+    const Vec3* x = q7_.points(i); const auto* gx = &psiw_[i * nq];
+    const Vec3* y = q7_.points(j); const Vec3* ny = q7_.normals(j); const auto* gy = &psiw_[j * nq];
+    for (int p = 0; p < nq; ++p) {
+        std::array<CurvedComp, 3> T;
+        for (auto& t : T) t.fill(cplx(0));
+        for (int q = 0; q < nq; ++q) {
+            const Vec3 z = x[p] - y[q]; const KernelValue kv = kernel_rest(z, k_, st_ && st_->with_a4());
+            const CurvedComp c = comps7(z, ny[q], kv.s, kv.vcoef);
+            for (int b = 0; b < 3; ++b) { const real g = gy[q][b]; for (int cc = 0; cc < kCurvedComps; ++cc) T[b][cc] += g * c[cc]; }
+        }
+        for (int a = 0; a < 3; ++a) {
+            const real g = gx[p][a];
+            for (int b = 0; b < 3; ++b) { CurvedComp& kk = K[a * 3 + b]; for (int cc = 0; cc < kCurvedComps; ++cc) kk[cc] += g * T[b][cc]; }
+        }
+    }
+    return K;
+}
+
+std::vector<std::vector<std::size_t>> CurvedKernelEntries::near_lists() const {
     const std::size_t N = m_.size();
     std::vector<std::vector<std::size_t>> nb(N);
-    std::vector<std::vector<CurvedBlock>> val(N);
-#ifdef CBEM_USE_OPENMP
-#pragma omp parallel for schedule(dynamic, 8)
-#endif
+    CBEM_OMP(omp parallel for schedule(dynamic, 8))
     for (long i = 0; i < static_cast<long>(N); ++i)
         for (std::size_t j = 0; j < N; ++j) if (is_near(i, j)) nb[i].push_back(j);   // is_near ist symmetrisch
+    return nb;
+}
+
+std::vector<std::vector<CurvedBlock>> CurvedKernelEntries::near_blocks(const std::vector<std::vector<std::size_t>>& nb) const {
+    const std::size_t N = m_.size();
+    std::vector<std::vector<CurvedBlock>> val(N);
     // Ecken- und Kantenpaare je einmal fuer (i, j) und (j, i) (v0.57); (j, i) zunaechst bei i abgelegt, danach einsortiert
     std::vector<std::vector<std::pair<std::size_t, CurvedBlock>>> partner(N);
-#ifdef CBEM_USE_OPENMP
-#pragma omp parallel for schedule(dynamic, 8)
-#endif
+    CBEM_OMP(omp parallel for schedule(dynamic, 8))
     for (long i = 0; i < static_cast<long>(N); ++i) {
         val[i].resize(nb[i].size());
         for (std::size_t a = 0; a < nb[i].size(); ++a) {
@@ -192,7 +305,7 @@ void CurvedKernelEntries::build_near_cache() {
                 lambda_sauter_schwab_pair(i, j, adj, Kij, Kji);
                 val[i][a] = to_psi(i, j, Kij);
                 partner[i].emplace_back(j, to_psi(j, i, Kji));
-            } else val[i][a] = to_psi(i, j, lambda_exact(i, j));
+            } else val[i][a] = to_psi(i, j, adj == Adjacency::Coincident ? lambda_sauter_schwab(i, j, adj) : lambda_near(i, j));
         }
     }
     for (std::size_t i = 0; i < N; ++i)
@@ -200,6 +313,68 @@ void CurvedKernelEntries::build_near_cache() {
             const std::size_t a = std::lower_bound(nb[j].begin(), nb[j].end(), i) - nb[j].begin();
             val[j][a] = K;
         }
+    return val;
+}
+
+std::shared_ptr<const CurvedNearStatic> curved_near_static(const QuadraticMesh& mesh, EntryParams prm, CurvedNearParams np, bool with_a4) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto st = std::make_shared<CurvedNearStatic>();
+    st->elements = mesh.size(); st->checksum = curved_mesh_checksum(mesh); st->prm = prm; st->np = np;
+    EntryParams p0 = prm; p0.cache_near = false;
+    CurvedKernelEntries E(mesh, 0.0, p0, np);
+    st->nb = E.near_lists();
+    st->P.resize(mesh.size());
+    {
+        E.set_static_mode(0);                                            // ein Durchlauf: A_0 ... A_3 gepackt
+        const auto val = E.near_blocks(st->nb);
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            st->P[i].resize(val[i].size());
+            for (std::size_t a = 0; a < val[i].size(); ++a)
+                for (int c = 0; c < 9; ++c) for (int q = 0; q < kCurvedComps; ++q)
+                    st->P[i][a][c * kCurvedComps + q] = std::complex<float>(static_cast<float>(val[i][a][c][q].real()), static_cast<float>(val[i][a][c][q].imag()));
+        }
+    }
+    if (with_a4) {
+        E.set_static_mode(4);
+        const auto val = E.near_blocks(st->nb);
+        st->A4.resize(mesh.size());
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            st->A4[i].resize(val[i].size());
+            for (std::size_t a = 0; a < val[i].size(); ++a)
+                for (int c = 0; c < 9; ++c) for (int q = 0; q < kCurvedComps; ++q) st->A4[i][a][c * kCurvedComps + q] = static_cast<float>(val[i][a][c][q].real());
+        }
+    }
+    st->seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return st;
+}
+
+void CurvedKernelEntries::build_near_cache() {
+    auto t0 = std::chrono::steady_clock::now();
+    const std::size_t N = m_.size();
+    std::vector<std::vector<std::size_t>> nb;
+    std::vector<std::vector<CurvedBlock>> val;
+    if (st_) {                                                           // A_0 + (-ik) A_1 + k^2 A_2 + R_k
+        nb = st_->nb; val.resize(N);
+        const cplx ik = cplx(0, 1) * k_;
+        // Koeffizienten: Vektor-Komponenten A_0 + k^2 A_2 (+ k^4/8 ... A_4), Skalar-Komponenten -ik A_1 - (ik)^3/2 A_3
+        const cplx cv0 = 1.0, cv2 = k_ * k_, cs1 = -ik, cs3 = -ik * ik * ik / 2.0, c4 = -ik * ik * ik * ik / 8.0;
+        const bool a4 = st_->with_a4();
+        CBEM_OMP(omp parallel for schedule(dynamic, 8))
+        for (long i = 0; i < static_cast<long>(N); ++i) {
+            val[i].resize(nb[i].size());
+            for (std::size_t a = 0; a < nb[i].size(); ++a) {
+                CurvedBlock K = block_remainder(i, nb[i][a]);
+                const auto& P = st_->P[i][a];
+                for (int cc = 0; cc < 9; ++cc) for (int q = 0; q < kCurvedComps; ++q) {
+                    const std::complex<float> pk = P[cc * kCurvedComps + q];
+                    const bool scal = q >= 1 && q <= 3;
+                    K[cc][q] += scal ? cs1 * real(pk.real()) + cs3 * real(pk.imag()) : cv0 * real(pk.real()) + cv2 * real(pk.imag());
+                    if (a4 && !scal) K[cc][q] += c4 * real(st_->A4[i][a][cc * kCurvedComps + q]);
+                }
+                val[i][a] = K;
+            }
+        }
+    } else { nb = near_lists(); val = near_blocks(nb); }
     cache_.assign(N, {});
     for (std::size_t i = 0; i < N; ++i) {
         for (std::size_t a = 0; a < nb[i].size(); ++a) cache_[i].emplace_back(nb[i][a], val[i][a]);
@@ -278,7 +453,7 @@ void CurvedKernelEntries::inner(const Vec3& x, std::size_t j, const Tri& tri, re
         std::array<real, 3> l;
         for (int k = 0; k < 3; ++k) l[k] = r7_.bary[p][0] * tri[0][k] + r7_.bary[p][1] * tri[1][k] + r7_.bary[p][2] * tri[2][k];
         Vec3 n; const real J = gJ(j, l, &n);
-        const Vec3 z = x - gX(j, l); const KernelValue kv = dirac_kernel_fast(z, k_);
+        const Vec3 z = x - gX(j, l); const KernelValue kv = kern(z);
         const CurvedComp cc = comps7(z, n, kv.s, kv.vcoef);
         const real w = r7_.w[p] * aref * J;
         for (int b = 0; b < 3; ++b) for (int q = 0; q < kCurvedComps; ++q) out[b][q] += w * l[b] * cc[q];
@@ -359,8 +534,9 @@ void CurvedKernelEntries::inner_subtracted(const Vec3& x, std::size_t j, std::ar
     std::array<Vec3, 3> Ig; std::array<real, 3> Ii;
     triangle_integrals_linear(x, tri, T.n, Ig, Ii);
     const cplx ik = cplx(0, 1) * k_;
-    for (int b = 0; b < 3; ++b) {
-        const CurvedComp c = comps7(Ig[b] / (4 * pi), T.n, -ik * Ii[b] / (4 * pi), 1.0);
+    for (int b = 0; b < 3; ++b) {                                      // gepackt: Realteil A_0 (z/r^3), A_1 (1/r); A_4: nichts
+        if (kmode_ == 4) break;
+        const CurvedComp c = comps7(Ig[b] / (4 * pi), T.n, kmode_ < 0 ? -ik * Ii[b] / (4 * pi) : cplx(Ii[b] / (4 * pi)), 1.0);
         for (int q = 0; q < kCurvedComps; ++q) out[b][q] += c[q];
     }
     if (np_.polar_radial > 0 && norm(x - gX(j, T.lam)) < np_.polar_below * m_.flat.hmax[j]) correction_polar(x, j, T, out);
@@ -430,11 +606,13 @@ void CurvedKernelEntries::correction_point(const Vec3& x, std::size_t j, const T
                                            std::array<CurvedComp, 3>& out) const {
     const cplx ik = cplx(0, 1) * k_;
     Vec3 n; const real J = gJ(j, l, &n);
-    const Vec3 z = x - gX(j, l); const KernelValue kv = dirac_kernel_fast(z, k_);
+    const Vec3 z = x - gX(j, l); const KernelValue kv = kern(z);
     const CurvedComp full = comps7(z, n, kv.s, kv.vcoef);
     const Vec3 za = x - (T.X0 + T.Xu * l[1] + T.Xv * l[2]);              // Tangentialdreieck, gleicher Parameter
     const real ra = norm(za);
-    const CurvedComp sing = comps7(za, T.n, -ik / (4 * pi * ra), 1.0 / (4 * pi * ra * ra * ra));
+    const cplx ss = kmode_ < 0 ? -ik / (4 * pi * ra) : kmode_ == 0 ? cplx(1.0 / (4 * pi * ra)) : cplx(0);
+    const cplx sv = kmode_ <= 0 ? cplx(1.0 / (4 * pi * ra * ra * ra)) : cplx(0);
+    const CurvedComp sing = comps7(za, T.n, ss, sv);
     for (int b = 0; b < 3; ++b) {
         const real wb = w * l[b];
         for (int q = 0; q < kCurvedComps; ++q) out[b][q] += wb * (J * full[q] - T.J * sing[q]);
@@ -493,9 +671,9 @@ void CurvedKernelEntries::sauter_schwab(std::size_t i, std::size_t j, Adjacency 
         const Vec3 x = gX(i, lx), y = gX(j, ly), z = x - y;
         const real r = norm(z);
         if (r < 1e-14) continue;
-        const KernelValue kv = dirac_kernel_fast(z, k_);
+        const KernelValue kv = kern(z);
         const real w = R.w[q] * Jx * Jy;
-        if (!coinc) {
+        if (!coinc || kmode_ == 4) {                                       // A_4: beschraenkt, ohne Zerlegung
             acc(K, lx, ly, w, comps7(z, ny, kv.s, kv.vcoef));
             if (Kt) acc(*Kt, ly, lx, w, comps7(z * -1.0, nx, kv.s, kv.vcoef));
             continue;

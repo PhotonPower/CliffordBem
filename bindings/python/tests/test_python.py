@@ -667,6 +667,46 @@ def test_curved_elements():
     assert np.abs(nh["E"] - nd["E"]).max() < 2e-6 * np.abs(nd["E"]).max()
 
 
+def test_curved_spectrum_static():
+    """Statische Nahanteile (v0.81): Spektrum mit einmal gerechneten Anteilen gleich der Rechnung je Wellenlaenge, gegen die
+    direkte Nahquadratur auf 1e-6, falsches Netz abgelehnt."""
+    q = cb.quadratic_icosphere(3)
+    water = cb.Medium(eps=1.7689)
+    so = cb.SolveOptions(tol=1e-10)
+    st = cb.curved_near_static(q)
+    assert st.elements == len(q) and st.pairs > len(q) and not st.with_a4 and st.seconds >= 0
+    off = cb.CurvedNearParams()
+    off.static_split = False
+    assert cb.CurvedNearParams().static_split
+    for om, eps in ((0.45, -12 + 1.2j), (0.55, -10 + 1.2j)):
+        gold = cb.Medium(eps=eps)
+        a = cb.CurvedScatteringProblem(q, gold, om, outer=water, near_static=st).solve_plane_wave(Z, X, so).sigma_ext
+        P = cb.CurvedScatteringProblem(q, gold, om, outer=water)
+        b = P.solve_plane_wave(Z, X, so).sigma_ext
+        c = cb.CurvedScatteringProblem(q, gold, om, outer=water, near=off).solve_plane_wave(Z, X, so).sigma_ext
+        assert abs(a / b - 1) < 1e-10 and abs(b / c - 1) < 3e-6, (a / b - 1, b / c - 1)      # 180 Elemente: 1,2e-6
+        assert P.near_static is not None and P.near_static.pairs == st.pairs
+    assert raises(ValueError, cb.CurvedScatteringProblem, cb.quadratic_icosphere(2), cb.Medium(eps=2.25), 0.5, near_static=st)
+    # Zwischenspeicher (v0.82): ein Speicher fuer alle Wellenlaengen und alle Klassen; Ergebnisse gleich der Rechnung ohne Speicher
+    cache = cb.CurvedNearCache()
+    q2, q2s = cb.quadratic_icosphere(2), cb.quadratic_icosphere(2, 1.2)
+    glass = cb.Medium(eps=2.25)
+    for om in (0.45, 0.55):
+        gold = cb.Medium(eps=-11 + 20 * (om - 0.5) + 1.2j)
+        g = cb.CurvedLayeredGeometry(water)
+        g.add_layered_body([q2s, q2], [glass, gold])
+        a = cb.CurvedLayeredScatteringProblem(g, om, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        b = cb.CurvedLayeredScatteringProblem(g, om).solve_plane_wave(Z, X, so).sigma_ext
+        body = cb.CurvedTwoPortBody([q2, q2s], gold, [cb.Coating(0.2, glass)])
+        c = cb.CurvedTwoPortProblem([body], om, water, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        e = cb.CurvedTwoPortProblem([body], om, water).solve_plane_wave(Z, X, so).sigma_ext
+        f = cb.CurvedScatteringProblem(q2, gold, om, outer=water, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        assert abs(a / b - 1) < 1e-10 and abs(c / e - 1) < 1e-10 and f > 0
+    # geschichtet (curved_layered_near_params): Kugel, Schale, Vereinigung beider (Rand der Schale); Zweitor und Kugel mit der
+    # Voreinstellung (andere Quadratur, eigene Eintraege): Kugel, Schale. Ab der zweiten Wellenlaenge alles aus dem Speicher.
+    assert len(cache) == 5 and cache.misses == 5 and cache.hits == 7 and cache.seconds > 0, (len(cache), cache.misses, cache.hits)
+
+
 def test_curved_layered():
     """Geschichtete Koerper auf gekruemmten Elementen (v0.62): ohne Schicht wie CurvedScatteringProblem, Goldkern mit
     Glasschale gegen Aden-Kerker (grobes Netz), Parallelflaeche, Geometrie und Fehlerbehandlung."""
@@ -775,6 +815,83 @@ def test_curved_layered():
     cdv = (Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, 1), options=so).sigma_ext
            - Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, -1), options=so).sigma_ext)
     assert 0.5 * 1.07e-3 < cdv < 1.5 * 1.07e-3, cdv                     # Mie: CD = 1,072e-3
+
+
+def test_curved_twoport():
+    """Zweitor auf gekruemmten Elementen (v0.76): duenne neutrale Schicht wie der homogene Koerper, Glasschale gegen
+    Aden-Kerker (grobes Netz), solve_rhs wie solve_plane_wave, Aussenspur, Operatoren und Fehlerbehandlung."""
+    gold, glass = cb.Medium(eps=-11 + 1.2j), cb.Medium(eps=2.25)
+    so = cb.SolveOptions(tol=1e-10)
+    q2 = cb.quadratic_icosphere(2)
+    bare = cb.CurvedScatteringProblem(q2, gold, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    c = [cb.Coating(1e-3, cb.Medium())]
+    surf = cb.CurvedTwoPortProblem.layer_surfaces(q2, c)
+    assert len(surf) == 2 and len(surf[1]) == len(q2)
+    P = cb.CurvedTwoPortProblem(q2, gold, c, 0.5)
+    r = P.solve_plane_wave(d=Z, p=X, options=so)
+    assert abs(r.sigma_ext / bare - 1) < 3e-4, r.sigma_ext / bare - 1      # 80 Elemente, Parallelflaeche: 1,05e-4
+    assert P.unknowns == len(P) == 48 * 80 and P.layers() == 1 and P.input_layers() == 1 and P.bodies == 1
+    assert P.spectral_radius() > 0 and P.poles() >= 0 and P.hmatrix_bytes > 0
+    assert P.precond_steps == 0 and cb.TwoPortOptions().precond_steps == -1          # d = 0,001: nur lokal (v0.80)
+    # Glasschale bis 1,2 (2 x 80 Elemente, konzentrische Kugeln): Aden-Kerker Q_ext = 0,95996079 (wie test_curved_layered)
+    body = cb.CurvedTwoPortBody([q2, cb.quadratic_icosphere(2, 1.2)], gold, [cb.Coating(0.2, glass)])
+    assert len(body.layers) == 1 and len(body.surfaces) == 2
+    T = cb.CurvedTwoPortProblem([body], 0.5)
+    r = T.solve_plane_wave(d=Z, p=X, options=so)
+    assert abs(r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1) < 1e-2, r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1
+    assert T.layers() >= 1 and len(r.h) == T.unknowns
+    b = cb.plane_wave_trace_curved(T.exterior_mesh, T.exterior_medium, 0.5, Z, X)
+    r2 = T.solve_rhs(b, so)
+    assert np.allclose(r2.h, r.h, atol=1e-12)
+    he = T.exterior_trace(r.h)
+    assert len(he) == 24 * len(T.exterior_mesh)
+    assert np.isclose(cb.extinction_cross_section_curved(T.exterior_mesh, he - b, 0.5, 1.0, Z, X), r.sigma_ext)
+    x = np.ones(T.unknowns, dtype=complex)
+    assert T.apply(x).shape == x.shape and T.precondition(x).shape == x.shape
+    # Felder in Kern und Schicht (v0.77): Gebiete, Aussenpunkt wie exterior_near_field_curved, Nullfeld des Kerns aussen
+    pts = np.array([[0.3, 0.0, 0.0], [0.0, 0.0, 1.1], [0.0, 0.0, 2.0]])
+    assert T.regions == 3 and T.region_base() == 1 and T.region_medium(2).eps == 2.25
+    assert list(T.locate(pts)) == [1, 2, 0]
+    f = T.near_field(r.h, Z, X, pts)
+    assert list(f["region"]) == [1, 2, 0] and f["E"].shape == (3, 3)
+    fe = cb.exterior_near_field_curved(T.exterior_mesh, he, cb.Medium(), 0.5, Z, X, pts[2:])
+    assert np.allclose(f["E"][2], fe["E"][0], rtol=1e-12, atol=0)
+    Fc = T.region_representation(1, r.h, pts)
+    assert Fc.shape == (3, 8) and np.abs(Fc[2]).max() < 0.05 * np.abs(Fc[0]).max()
+    assert raises(ValueError, T.region_representation, 3, r.h, pts)
+    # Dipole (v0.78): duenne neutrale Schicht wie der homogene Koerper der exakten Formulierung, Quellgebiete
+    g = cb.CurvedLayeredGeometry()
+    g.add_body(q2, gold)
+    E = cb.CurvedLayeredScatteringProblem(g, 0.5, near=cb.CurvedNearParams())
+    r0, pz = (0.0, 0.0, 1.6), (0.0, 0.0, 1.0)
+    Re = E.dipole_rates(E.solve_dipole(r0, pz, options=so).h, r0, pz)
+    Rt = P.dipole_rates(P.solve_dipole(r0, pz, options=so).h, r0, pz)
+    assert abs(Rt.total / Re.total - 1) < 2e-3 and abs(Rt.radiative / Re.radiative - 1) < 2e-3, (Rt.total / Re.total - 1, Rt.radiative / Re.radiative - 1)
+    b0, reg0 = T.dipole_rhs((0.0, 0.0, 1.5), pz)
+    b2, reg2 = T.dipole_rhs((0.0, 0.0, 0.3), pz)
+    assert (reg0, reg2) == (0, 1) and len(b2) == T.unknowns
+    assert np.abs(b2[:24 * 80]).max() > 0 and np.abs(b2[24 * 80:]).max() == 0      # Kern: nur Zeile I
+    assert raises(ValueError, T.dipole_rhs, (0.0, 0.0, 1.1), pz)                     # Dipol in der Schicht abgelehnt
+    rd = T.solve_full(b2, so)
+    Rd = T.dipole_rates(rd.h, (0.0, 0.0, 0.3), pz)
+    assert Rd.total > 0 and Rd.radiative > 0 and not Rd.too_close
+    fd = T.dipole_near_field(rd.h, (0.0, 0.0, 0.3), pz, (0, 0, 0), np.array([[0.0, 0.0, 2.0], [0.0, 0.0, 0.6]]))
+    assert list(fd["region"]) == [0, 1]
+    # Kraefte (v0.79): Auswerter der ebenen Welle wie der Weg ueber die Aussenspur; Impulsbilanz Dipol aussen (grob)
+    F1 = cb.force_on_sphere(T.plane_wave_evaluator(r.h, Z, X), cb.Medium(), (0, 0, 0), 1.6)
+    F2 = cb.force_on_sphere(cb.near_field_evaluator_curved(T.exterior_mesh, he, b, cb.Medium(), 0.5, cb.PlaneWaveField(cb.Medium(), 0.5, Z, X)),
+                            cb.Medium(), (0, 0, 0), 1.6)
+    assert np.allclose(F1, F2, rtol=1e-10, atol=0)
+    # (80 Elemente, h etwa 0,4: Dipol 1,3 vor der Schale, Kugel R = 1,6; gemessen 3,9e-4, exakte Formulierung 1,8e-4; bei z = 1,9
+    # 8e-3 gegen 5e-4 -- die Aussenspur des Zweitors hat nahe am Dipol mehr feinskalige Anteile)
+    x0, pt = (0.0, 0.0, 2.5), (1.0, 0.5j, 0.3)
+    rq = T.solve_dipole(x0, pt, options=so)
+    Fe, Pi = T.emitter_force(rq.h, x0, pt), T.radiated_momentum(rq.h, x0, pt)
+    Fb = cb.force_on_sphere(T.dipole_field_evaluator(rq.h, x0, pt), cb.Medium(), (0, 0, 0), 1.6)
+    sc = max(np.linalg.norm(Fb), np.linalg.norm(Fe), np.linalg.norm(Pi))
+    assert np.linalg.norm(np.add(np.add(Fb, Fe), Pi)) < 5e-3 * sc, (Fb, Fe, Pi)
+    assert raises(ValueError, cb.CurvedTwoPortBody, [q2], gold, [cb.Coating(0.2, glass)])
+    assert raises(ValueError, cb.CurvedTwoPortProblem, q2, gold, [], 0.5)
 
 
 def test_type_stubs():

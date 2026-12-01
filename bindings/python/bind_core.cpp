@@ -218,7 +218,8 @@ Zeitkonvention exp(-i omega t), Absorption Im eps > 0.
         .field("poles", &TwoPortOptions::poles, "Pole je Schicht; -1: automatisch")
         .field("inner_tol", &TwoPortOptions::inner_tol, "GMRES-Toleranz der Resolventen")
         .field("curvature", &TwoPortOptions::curvature, "B in der Schichtmitte (Kruemmung)")
-        .field("split", &TwoPortOptions::split, "Unterteilung dicker Schichten (0: aus)");
+        .field("split", &TwoPortOptions::split, "Unterteilung dicker Schichten (0: aus)")
+        .field("precond_steps", &TwoPortOptions::precond_steps, "nur gekruemmtes Zweitor: innere Schritte des Vorkonditionierers (-1 automatisch)");
 
     py::class_<HStats>(m, "HStats", "Statistik einer H-Matrix")
         .def_readonly("n_dense", &HStats::n_dense)

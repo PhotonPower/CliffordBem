@@ -883,8 +883,8 @@ Ausreißer. Das sind die Eigenwerte des Hauptsymbols von 2(1 + J)⁻¹T₁, die 
 (0,19 − 0,54i; 0,47 + 0,81i; 1,54 − 0,81i; 1,81 + 0,54i). Die Iterationszahl ist also durch den Materialkontrast
 festgelegt, nicht durch Netz oder Geometrie. Lokale Vorkonditionierer (Blöcke, HODLR) können daran nichts ändern; das
 entspricht dem Befund für glatte plasmonische Körper im ebenen Pfad (`results_preconditioning.md`). Ändern ließe es sich
-nur über den Operator selbst (Vorkonditionierung vom Calderón-Typ, jede Iteration etwa doppelt so teuer) oder, bei vielen
-rechten Seiten, über Recycling und Deflation.
+nur über den Operator selbst (Vorkonditionierung vom Calderón-Typ – gemessen nach v0.80 und ohne Gewinn, Abschnitt
+„Messung: Calderón-Vorkonditionierung“) oder, bei vielen rechten Seiten, über Recycling und Deflation.
 
 **Toleranz** (Fehler von σ_ext gegen tol 10⁻¹², 1 280 Elemente):
 
@@ -1162,8 +1162,9 @@ und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespe
 
 σ_ext der Goldkugel (320 Elemente) ändert sich um 7,9·10⁻⁹ relativ, weit unter der Quadratur (≈ 2·10⁻⁸).
 
-**Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
-wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.
+**Laufzeit:** noch nicht gemessen (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Der Linux-Rechner ist ein
+Mehrbenutzer-Rechner, der Mac hat zu wenig Speicher; Laufzeiten brauchen einen Rechner ohne fremde Last. Danach wird über
+die Voreinstellung in `curved_hmatrix_params()` entschieden.
 
 ## Nahfeld und Kräfte für geschichtete Körper (v0.65)
 
@@ -1450,7 +1451,7 @@ API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)
 `curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
 nicht gelaufen.
 
-**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75).
+**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75; Zweitor seit v0.76).
 
 ## Chirale dünne Schichten (v0.75)
 
@@ -1479,3 +1480,338 @@ Der Fehler fällt linear mit d; bei d = 0,002 ist CD/d = 0,1001 (f = 0) bzw. 0,1
 chiralem Wasser (χ = 0,05) als Außenraum hat eine achirale Glasschicht von 0,01 eine Wirkung mit +1,8 % Fehler, wie in
 Vakuum; eine Schicht aus dem Außenmedium selbst wirkt nicht (2·10⁻¹⁵). Testteil `test_curved_layered` (13) und
 Python-Prüfung geschrieben, noch nicht gelaufen.
+
+## Zweitor auf gekrümmten Elementen (v0.76)
+
+Die exakte Formulierung geschichteter Körper (v0.62) braucht bei dünnen Schichten die teure Nahquadratur zwischen dicht
+übereinanderliegenden Flächen (v0.63: d = 0,01 noch 80–160 s Aufbau); die Näherung erster Ordnung (v0.73) gilt nur für
+d ≪ h. Das Zweitor der ebenen Elemente (v0.19, `docs/results_coated.md`) löst beides: E₂ wirkt nur auf der Außenfläche, E₁
+nur auf der Kernfläche, jede Schicht ist eine lokale Beziehung zwischen den Spuren an ihren Rändern. `CurvedTwoPortProblem`
+überträgt es auf quadratische Elemente mit unstetig linearen Dichten.
+
+**Formulierung.** Flächen Γ₀ (Kern) … Γ_L (außen) gleicher Topologie; gleiche Parameter (u, v) entsprechen sich. Unbekannt
+sind die Außenspur X_L, für 0 ≤ l < L die Spur X_l im Medium oberhalb von Γ_l (X₀ auf der Schichtseite der Kernfläche).
+
+  Zeile I (Basis von Γ_L):  ½(1 + E₂)X_L + ½T_{0→L}(1 − E₁)J_G X₀ = b,
+  Zeile l (Basis von Γ_{l−1}):  u_oben − u_unten = tanh(dB_G/2)(u_oben + u_unten),  u_oben = T_{l→l−1} J_G X_l,  u_unten = X_{l−1}.
+
+T_{a→b} = S_b^{−T}S_a^T bildet die Koeffizienten einer Funktion von der ψ-Basis einer Fläche in die der anderen ab (gleiche
+Funktionswerte über gleichen Parametern, Galerkin-Projektion). Die Schichtbeziehung ist u_oben = e^{dB}u_unten mit dem Erzeuger
+∂_νF = BF, B = n(iK − D^{(ν)}), in der beschränkten Form mit tanh; tanh(dB/2) = g(B²)B,
+g(s) = Σ_m (4/d)/(s + σ_m), σ_m = ((2m+1)π/d)², einige Pole mit dünnbesetzten Resolventen (B_G² + σ_m)⁻¹ (GMRES, Jacobi je
+Element), der Rest linear in s.
+
+- **B_G** ist die Galerkin-Projektion von B auf der unteren Fläche jeder Schicht, ausgewertet auf der Parallelfläche in der
+  Schichtmitte: D^{(ν)} = Σ t^j(ν)∂_j mit der dualen Basis zu X_i + νn_i, also (1 + νS)⁻¹D, exakt aus der quadratischen
+  Geometrie. Kantenterme der zentralen Flussform wie bei den dünnen Schichten (v0.73): ∫ψ_a nD z = gebrochen + ½Σ∮ψ_a n W ν_K
+  (z_Nachbar − z_eigen) ds, W = (1 + νS)⁻¹. Die 24 × 24-Blöcke sind Linksmultiplikationen mit Multivektoren und werden als
+  3 × 3 Multivektoren gespeichert (eigener Block und je Kante einer zum Nachbarn).
+- **s = B_G²** statt eines eigenen Laplace-Operators (ebene Elemente: s = −K² − Δ_Γ): Auf gekrümmten Flächen gilt
+  B² = −K² − Δ nicht exakt, und tanh(dB_G/2) bleibt eine Funktion eines einzigen Operators. Für d → 0 ist tanh(dB_G/2) →
+  (d/2)B_G, die Näherung erster Ordnung in Trapezform.
+- **Kernspur über J_G vor E₁** (wie bei T₁), nicht über die Inverse der Projektion. Der erste Entwurf nahm die Kernspur v als
+  Unbekannte und u_unten = J_G v; an Gold (hoher Kontrast, die Normale dreht sich im Element) wich die neutrale Schicht
+  d = 0,001 dann um 8·10⁻⁴ vom homogenen Körper ab, mit X₀ auf der Schichtseite um 2,6·10⁻⁵.
+- **Unterteilung** dicker Schichten wie bei den ebenen Elementen (`TwoPortOptions.split`, Voreinstellung 0,1/κ_max),
+  Zwischenflächen durch lineare Interpolation aller Knoten.
+- **Vorkonditionierung:** lokaler Teil je Element (E = 0, g = 0) exakt invertiert, durch Einsetzen entlang der Schichtkette und
+  eine 24 × 24-Inverse für Zeile I.
+
+**Erzeuger gegen die Normalableitung einer ebenen Welle** (k = 1,5, Einheitskugel): stark (Koeffizienten) 12,5 % / 6,4 % bei
+320 / 1 280 Elementen, Ordnung 1 – die Ableitung stückweise linearer Funktionen verliert eine Ordnung; in der Galerkin-Form
+⟨G, B_G F⟩ mit einer zweiten ebenen Welle 5,6·10⁻⁵ / 3,8·10⁻⁶, Ordnung 3,9.
+
+**Genauigkeit** (Goldkern ε = −11 + 1,2i, Radius 1, ωa = 0,5, 320 Elemente je Fläche, konzentrische Kugeln, Toleranz 10⁻¹⁰,
+Apple M, `test_curved_twoport` und Prüfprogramme; exakte Werte wie `test_twoport`):
+
+| Fall | Ergebnis | Iterationen |
+|---|---|---:|
+| neutrale Schicht d = 0,001 gegen homogen | 2,6·10⁻⁵ | 46 (homogen 46) |
+| Glas d = 0,05 | +0,095 % (720 Elemente: +0,036 %) | 61 |
+| Glas d = 0,2, zwei Teilschichten | +0,060 % | 134 (Toleranz 10⁻⁶: 82) |
+| Glas d = 0,3, ungeteilt / drei Teilschichten | +0,91 % / −0,009 % | 101 / 197 |
+| Glas d = 0,01 gegen Näherung erster Ordnung (v0.73) | 2,1·10⁻⁴ | – |
+| Oxid 0,03 + Glas 0,03 | +0,17 % | 62 |
+| chirale Schale χ = 0,1, d = 0,05: CD | −0,46 %, Spiegelsymmetrie 3,6·10⁻⁸ | – |
+| chirale Schicht auf Abstandshalter: CD | −0,31 % | – |
+| Glas 0,1 als eine bzw. zwei Schichten | 2,1·10⁻⁴ | – |
+| zwei Körper im Abstand 80 (180 Elemente) | additiv auf 1,3·10⁻³ | – |
+
+Die ebenen Zweitor-Elemente liegen bei 1–2 % (n = 6). Bei d = 0,05 fällt der Fehler mit dem Netz (+0,095 → +0,036 %), feinere
+Unterteilung ändert ihn kaum (+0,095 %), vier statt einem Pol gar nicht: Er ist Diskretisierung. Bei d = 0,2 ist er
+Modellfehler der Mittelpunktsregel je Teilschicht (O(d³)): ungeteilt +0,29 %, zwei Teilschichten +0,060 %, vier +0,031 %. Die
+Entwicklung D − νD_S erster Ordnung statt (1 + νS)⁻¹D ergab bei zwei Teilschichten +0,16 % (720 Elemente +0,19 %, keine
+Konvergenz) – die exakte Parallelfläche kostet nichts.
+
+**Iterationen.** Jede Teilschicht kostet Iterationen (d = 0,2 mit 1 / 2 / 4 Teilschichten: 95 / 134 / 165 bei 10⁻¹⁰). Ohne Pole
+(g nur linear in s, keine inneren Lösungen) sind es 119 statt 134: Die inneren GMRES-Läufe sind nicht die Ursache. Ein lokaler
+Block von tanh(dB/2) je Element im Vorkonditionierer (aus dem Diagonalblock von B_G) half nicht (143 statt 134). Bei der
+üblichen Toleranz 10⁻⁶ sind es 82. Offen: ein Vorkonditionierer, der die Kopplung über die Schichten kennt.
+
+**Kosten.** Zwei H-Matrizen wie beim homogenen Körper mit zwei getrennten Flächen, keine Nahquadratur zwischen den Flächen; B_G
+und die Resolventen sind dünnbesetzt (Spektralradius von B_G etwa 28 bei 320 Elementen, ein Pol bis d = 0,2). Laufzeiten und
+der Zeitvergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05 sind offen: Sie brauchen einen Rechner ohne
+fremde Last (der Linux-Rechner ist ein Mehrbenutzer-Rechner).
+
+Python: `CurvedTwoPortProblem`, `CurvedTwoPortBody` (`docs/python.md`). Die Außenspur (`exterior_trace`) arbeitet mit
+`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit
+v0.78; Dipole in der Schicht lehnt das Zweitor ab (Abschnitt v0.78).
+
+## Felder in Kern und Schichten des Zweitors (v0.77)
+
+Das Zweitor kennt die Spuren auf allen Grenzflächen; damit ist das Feld jedes inneren Gebiets seine Cauchy-Darstellung im
+Medium des Gebiets, wie bei der exakten Formulierung (v0.66): im Kern −n mit der Kernspur J_G X₀ auf Γ₀, in einer Schicht +n mit
+der Spur X auf ihrer unteren und −n mit J_G X auf ihrer oberen Grenzfläche (J_G vom Medium darüber in die Schicht); chirale
+Gebiete je Helizität mit k_±. Teilschichten der Unterteilung gehören zu ihrer Eingabeschicht, die Darstellung nimmt die
+Grenzflächen der Eingabeschicht. Gebiete: 0 außen, je Körper der Kern (`region_base(b)`) und die Eingabeschichten von innen nach
+außen. `too_close` gilt nur an Grenzflächen; zunächst markierte es auch die Zwischenflächen der Unterteilung (Glasschale 0,2:
+Punkte bei r = 1,1 lagen genau auf der Zwischenfläche).
+
+Anders als in der exakten Formulierung erzwingt das Zweitor die Calderón-Bedingung einer Schicht nicht als eigene Gleichung,
+sondern über die Zweitor-Beziehung; das Nullfeld der Darstellung außerhalb ihres Gebiets misst daher auch den Modellfehler.
+
+**Referenz:** `tools/mie_nearfield.py` rechnet jetzt auch innerhalb geschichteter Kugeln (`fields_layered_inside`): je Schicht
+und Mode die Radialfunktion γ F_l(k_l r)/(kr) mit F_l = C_l ψ + D_l χ aus derselben Rekursion wie `mie_coated.coeffs_layered`,
+γ aus dem Anschluss an das Außenfeld. Eine Schicht ergibt `fields_inside` (3·10⁻¹⁶); E_t und H_t sind an beiden Grenzflächen
+eines Goldkerns mit Glasschale stetig (≤ 3·10⁻⁹).
+
+**Prüfung** (`test_curved_twoport` (9); ωa = 0,5, zirkular polarisiert, Wasser außen; |E|² und Chiralität gegen Mie):
+
+| Fall | 320 Elemente je Fläche | 720 Elemente je Fläche | exakte Formulierung (720) |
+|---|---:|---:|---:|
+| Goldkern, Schicht aus Wasser d = 0,05: Kern | 0,26 % | 0,057 % | (v0.66 homogen: < 1 % / < 0,3 %) |
+| Goldkern, Glasschale 1–1,2: Kern | 0,19 % | 0,12 % | 0,03 % |
+| Schale (r = 1,1, 0,1 von beiden Flächen) | 3,8 % | 0,97 % | 0,23 % |
+| außen (r = 1,6) | 0,09 % | 0,11 % | 0,01 % |
+| Nullfeld Kern / Schale | 2,7·10⁻³ / 2,2·10⁻⁴ | 5,9·10⁻⁴ / 1,5·10⁻⁴ | – |
+
+In der Schale konvergiert das Feld mit dem Netz (Faktor 3,9 von 320 auf 720 Elemente); bei 720 Elementen liegt das Zweitor um
+etwa 0,1 % neben der exakten Formulierung, wie sein Fehler in σ_ext (d = 0,2: +0,06 %). In dünnen Schichten (d ≪ h) ist
+fast jeder Punkt `too_close`: Die Darstellung braucht Abstand der Größenordnung h von beiden Flächen.
+
+## Dipole im Zweitor (v0.78)
+
+Wie in der exakten Formulierung (v0.67) ist das Feld im Quellgebiet das freie Dipolfeld im Medium des Gebiets plus ein
+quellfreies Feld. Liegt der Dipol außen, ist die rechte Seite seine Spur auf den Außenflächen (Zeile I, wie bei der ebenen
+Welle); liegt er im Kern, lässt ½(1 − E₁) den Dipolanteil unverändert, und Zeile I erhält T_{0→L} f mit der Dipolspur f auf Γ₀.
+In beiden Fällen gehen die Dipolspuren nur über die Integraloperatoren E₁, E₂ ein. Die Raten berechnet die aus
+`CurvedLayeredScatteringProblem::dipole_rates` herausgelöste Funktion `curved_dipole_rates` (gesamt aus dem Streufeld am
+Dipolort, strahlend aus dem Fernfeld, je Helizität und g_lum); die exakte Formulierung rechnet damit bitgleich wie vorher
+(Dipol außen und in der Schale, achiraler und chiraler Außenraum).
+
+**Dipol in einer Schicht – abgelehnt.** Der naheliegende Weg ist die Zweitor-Zeile für den quellfreien Anteil: rechte Seite
+(f_oben − f_unten) − tanh(dB_G/2)(f_oben + f_unten). Gemessen (Goldkern mit Wasserschale 1–1,4, Dipol bei 1,3, also 0,1 unter der
+Außenfläche; die Schale aus Außenmedium erlaubt den Vergleich mit Mie der Goldkugel; 2 × 720 Elemente):
+
+| | Zweitor | exakte Formulierung (v0.67) |
+|---|---:|---:|
+| radial gesamt / strahlend | −5,2 % / +3,0 % | +0,45 % / +0,10 % |
+| tangential gesamt / strahlend | +55 % / −15 % | +4,3 % / −0,70 % |
+
+Liegt der Dipol auf oder nahe einer Zwischenfläche der Unterteilung (80 Elemente), sind die Raten unbrauchbar (gesamt −1 292).
+Ursache: Die Spuren an beiden Schichtflächen – die Dipolspuren wie die gesuchten Gesamtspuren – sind am Dipol auf der Skala
+seines Abstands spitz, und die Zweitor-Zeile wendet den Differentialoperator B_G (in Koeffizienten O(h)) darauf an. Die exakte
+Formulierung braucht dort nur Integraloperatoren, die glätten. `dipole_rhs`, `dipole_rates` und `dipole_near_field` werfen für
+Dipole in einer Schicht `std::invalid_argument` mit Verweis auf `CurvedLayeredScatteringProblem`.
+
+Aus demselben Grund muss ein Dipol außen bzw. im Kern etwa eine Elementgröße von der Außen- bzw. Kernfläche entfernt sein,
+deren Gesamtspur ebenfalls durch B_G geht; `dipole_rates` setzt `too_close` im Zweitor deshalb schon unter der mittleren
+Elementgröße (sonst unter 2 % davon).
+
+**Prüfung** (`test_curved_twoport` (10), Wasser außen, ωa = 0,5, 2 × 720 Elemente):
+
+| Fall | Zweitor | exakte Formulierung |
+|---|---:|---:|
+| Dipol außen bei 1,3 vor Gold mit Wasserschicht bis 1,05, radial gesamt / strahlend | +0,69 % / −0,035 % | +0,38 % / −0,031 % |
+| dasselbe tangential | +3,4 % / +0,005 % | +3,9 % / +0,009 % |
+| Dipol bei 1,15 (0,1 vor der Außenfläche), radial / tangential gesamt | +79 % / −78 % | +10 % / +47 % |
+| verlustfreier Kern (ε = 4) mit Glasschale, Dipol im Kern: nicht strahlend / gesamt | ≤ 8·10⁻⁵ | 5·10⁻⁵ |
+| Reziprozität Kern – außen | 5,7·10⁻⁵ | (Schale – Kern 2,1·10⁻³) |
+
+Bei 320 Elementen liegt der Dipol außen radial bei +2,4 %, tangential bei +8,0 % (exakte Formulierung tangential +21 %).
+Mie-Werte bei r₀ = 1,15 mit `tools/mie_dipole.py: rates_mp` (die Reihe in doppelter Genauigkeit läuft dort über; braucht mpmath).
+
+## Kräfte im Zweitor (v0.79)
+
+Wie bei der exakten Formulierung (v0.71/v0.72) liefern Feldauswerter das Gesamtfeld überall (`plane_wave_evaluator`,
+`dipole_field_evaluator`, `field_evaluator` für ein Feld des Kerns im Außenraum); damit arbeiten `force_on_sphere`,
+`force_on_offset` und `fields_with_gradients`. `emitter_force` (Kraft auf einen Dipol außen oder im Kern aus dem Streufeld,
+zentrale Differenzen, minus Rückstoß des freien Dipols, auch chiral) und `radiated_momentum` (je Helizitätskanal) nutzen die
+aus `CurvedLayeredScatteringProblem` herausgelösten Funktionen `emitter_force_from_gradient` und `curved_radiated_momentum`;
+die exakte Formulierung rechnet damit bitgleich wie vorher (Dipol außen und in der Schale, magnetischer Anteil, achiraler und
+chiraler Außenraum).
+
+**Impulsbilanz** F_Körper + F_em + Π = 0 (relativ zum größten Term; 2 × 720 Elemente, Wasser außen, Dipol p = (1, i/2, 0,3);
+F_Körper über die Parallelfläche im Abstand 0,1 zur Außenfläche):
+
+| Fall | Dipol bei 1,3 | Dipol bei 1,5 |
+|---|---:|---:|
+| Goldkern mit Wasserschicht bis 1,05: Zweitor / exakt (Goldkugel) | 0,16 / 8,2·10⁻³ | 3,2·10⁻⁴ / 7,6·10⁻⁵ |
+| chirales Wasser (χ = 0,05), Glaskern mit Glasschicht: Zweitor / exakt | 0,93 / 0,96 | 3,0·10⁻³ / 3,0·10⁻³ |
+| Dipol im verlustfreien Kern (ε = 4, Glasschale bis 1,2): Kraft auf die Kugel r = 1,5 gegen −Π | – | 1,1·10⁻³ (Dipol bei (0,3, 0, 0,4)) |
+
+Die Bilanz ist für jedes Feld eine Identität, das außen die Maxwell-Gleichungen erfüllt; was fehlt, ist Quadratur. Bei 1,3 liegt
+die Parallelfläche der Zweitor-Geometrie nur 0,15 vom Dipol (der exakten Goldkugel 0,2), ihre Quadratur löst das Dipolfeld nicht
+auf – im chiralen Fall verfehlen beide Formulierungen die Bilanz gleich. Dass das Zweitor bei Gold und 1,3 stärker abweicht,
+passt zu v0.78: Seine Außenspur hat nahe am Dipol mehr feinskalige Anteile, deren Nahfeld die Quadratur der Fläche nicht
+auflöst. Mit 80 Elementen (Python-Test, Kugel R = 1,6 um eine Schale bis 1,2): Dipol bei 2,5 3,9·10⁻⁴ (exakt 1,8·10⁻⁴), bei
+1,9 8·10⁻³ (exakt 5·10⁻⁴; mit 32 statt 64 Winkelpunkten auf der Kugel R = 1,55 beide 8 %).
+
+## Vorkonditionierer des Zweitors (v0.80)
+
+Das Zweitor braucht mehr Iterationen als der homogene Körper, mit der Dicke wachsend (Goldkern, Glasschale, 320 Elemente,
+Toleranz 10⁻⁶: d = 0,05 35, d = 0,2 82; homogen 46 bei 10⁻¹⁰), und jede Iteration enthält tanh(dB_G/2) mit seinen Resolventen.
+Messungen auf dem Mac sind hier Operationszählungen (B-Anwendungen, Anwendungen von E₁ + E₂) mit einmal gemessenen Kosten je
+Operation, keine Gesamtlaufzeiten.
+
+**Wo die Iterationen herkommen.** Ersetzt man den lokalen Vorkonditionierer (E = 0, g = 0 je Element) durch die exakte Inverse
+des Systems ohne E₁, E₂ (innere GMRES-Lösung, außen flexibles GMRES), fallen die Iterationen bei d = 0,2 von 82 auf 26, bei
+d = 0,05 von 35 auf 27 – unter den homogenen Wert. Die Mehriterationen kommen also ganz aus der tanh-Kopplung, die der lokale
+Teil nicht kennt (für hochfrequente Anteile ist tanh ≈ ±1, der lokale Teil setzt u_oben = u_unten). Schon wenige innere Schritte
+genügen: 2 / 5 / 10 / 20 Schritte ergeben 60 / 36 / 27 / 26 Iterationen (d = 0,2).
+
+**Kosten von tanh.** Im System ohne E kostet ein Schritt eine tanh-Anwendung, und die ist teuer: Bei d = 0,2 machen die
+Resolventen 60 % einer Operatoranwendung aus (720 Elemente), bei d = 0,05 23 %. Ihre 10–12 GMRES-Schritte sind durch das breite
+Spektrum von B_G² + σ begrenzt: Block-Jacobi mit dem exakten 24 × 24-Diagonalblock spart kaum (12,2 → 11,5). Gemessene Wege
+für ein billiges tanh im Vorkonditionierer:
+
+| Variante (5 innere Schritte), Kosten relativ zu ohne | 320 El., d = 0,2 | 720 El., d = 0,05 | 720 El., d = 0,2 |
+|---|---:|---:|---:|
+| tanh über Resolventen auf 10⁻² | −14 % | ±0 | ±0 |
+| Taylor (d/2)B − (d³/24)B³ | −51 % | −33 % | +240 % (187 statt 96 It.) |
+| **Chebyshev-Polynom in B_G auf [−ρ, ρ], Fehler < 10⁻²** | **−26 %** | **−8 %** | **−34 %** |
+
+Die Taylor-Form wächst für d·ρ(B_G)/2 > 1,4 falsch (720 Elemente, Teilschicht 0,1: ρ ≈ 44) und koppelt die hohen Anteile
+schlechter als gar nicht. Das Chebyshev-Polynom ist auf dem Spektralintervall beschränkt wie tanh; sein Grad (ungerade, aus
+der Interpolation in den Chebyshev-Punkten) passt sich an d·ρ an, ρ mit 10 % Reserve über der Potenziteration. Voreinstellung:
+5 innere Schritte, sobald d·ρ/2 > 0,5 in einer Teilschicht (`TwoPortOptions.precond_steps`, 0 schaltet ab).
+
+| Fall (Toleranz 10⁻⁶ / 10⁻¹⁰) | Iterationen ohne → mit | Kosten |
+|---|---|---:|
+| 320 Elemente, d = 0,2 | 82 → 36 / 134 → 58 | −26 % / −29 % |
+| 720 Elemente, d = 0,2 | 96 → 40 / 160 → 65 | −34 % / −38 % |
+| 720 Elemente, d = 0,05 | 40 → 27 / 70 → 47 | −8 % / −10 % |
+
+Die Lösung ändert sich nicht (σ gleich auf 1,5·10⁻⁸ bei Toleranz 10⁻⁸). Die Resolventen werden jetzt etwa zwei Stellen genauer
+als die Lösung gerechnet (höchstens `inner_tol`): innere Toleranz 10⁻⁶ statt 10⁻¹⁰ ändert σ um 2·10⁻⁸ bei 38 % weniger inneren
+Schritten. Ein statt zwei Pole ändert σ um 4·10⁻⁸; die Polzahl bleibt wie bisher.
+
+**Gemittelter Erzeuger.** B_G wird über die Schicht gemittelt (D^{(ν)} an drei Gauß-Punkten in 0 ≤ ν ≤ d, erster Magnus-Term)
+statt in der Mitte ausgewertet. Ungeteilte Schicht: d = 0,2 +0,17 % statt +0,29 %, d = 0,3 +0,49 % statt +0,91 %; mit der
+Voreinstellung der Unterteilung d = 0,2 +0,029 % statt +0,060 %, Felder der Glasschale (720) im Kern 0,04 %, in der Schale
+0,82 %, außen 0,06 % statt 0,12 / 0,97 / 0,11 %. Schlechter: d = 0,3 mit drei Teilschichten −0,057 % statt −0,009 % (vorher
+offenbar Fehlerauslöschung) und die Energiebilanz des Dipols im verlustfreien Kern, nicht strahlend/gesamt 2,7·10⁻⁴ statt
+4,8·10⁻⁵ (Reziprozität Kern–außen 2,3·10⁻⁴ statt 5,7·10⁻⁵; unabhängig vom Vorkonditionierer geprüft).
+
+## Messung: Calderón-Vorkonditionierung (nach v0.80)
+
+Die Iterationszahl gekrümmter Elemente ist durch das Hauptsymbol festgelegt (Abschnitt „Vorkonditionierung gekrümmter
+Elemente“): Bei Gold liegen die Eigenwerte von 2(1 + J)⁻¹T₁ auf vier Ästen um 0,19 − 0,54i, 0,47 + 0,81i, 1,54 − 0,81i,
+1,81 + 0,54i. Offen war, ob ein Vorkonditionierer mit dem Operator selbst (Calderón-Typ) sie zusammenzieht.
+
+**Ansatz.** Im Hauptsymbol ist E₁ = E₂ = E mit E² = 1. Vertauschte J mit E, wäre
+M = ½(1 + E) + ½(1 − E)J⁻¹ = ½[(1 + J⁻¹) − E(J⁻¹ − 1)] die exakte Inverse von T₁ – eine E-Anwendung mehr je Iteration (etwa
+1,5-fache Kosten), keine neue H-Matrix (E = E₂ oder E₁).
+
+**Symbol** (`prototype/curved/calderon_symbol.py`; ebene Fläche, Ê = −iξ̂n als Linksmultiplikation):
+
+- J vertauscht nicht mit Ê (relativer Kommutator 0,84): Ê wirkt durch Linksmultiplikation, J ist nur unter Drehungen um n
+  (beidseitige Multiplikation) invariant.
+- Eine exakte Inverse der Form X + ÊY oder X + ÊY + ÊZÊ mit drehinvarianten lokalen X, Y, Z (Kommutante der Drehungen um n,
+  Dimension 24) gibt es nicht: Rest bei Gold 0,78 bzw. 0,35, bei Glas 0,08 bzw. 0,04.
+- Spektrum von T̂M̂: M aus dem Ansatz bringt sieben von acht Eigenwerten genau auf 1, der achte liegt bei Gold bei −2,27, nahe
+  der Resonanz (ε = −2,3 + 0,2i) bei −0,18, bei ε = −30 + i bei −7,0; bei Glas bei 1,17. Auch die anderen Anordnungen
+  (½(1 + E) + ½J⁻¹(1 − E), mit lokalem Faktor) behalten bei Re ε < 0 einen Eigenwert mit negativem Realteil. Der lokale
+  Vorkonditionierer hat dagegen vier Werte rechts der Null.
+
+**Am Operator** (`prototype/curved/calderon_precond.cpp`; Kugel, ebene Welle, Iterationen bei tol 10⁻⁶ / 10⁻¹⁰):
+
+| Fall | lokal 2(1 + J_G)⁻¹ | Calderón mit E₂ | Calderón mit E₁ |
+|---|---:|---:|---:|
+| Gold, ωa = 0,5, 320 Elemente | 26 / 46 | 50 / 89 | 47 / 87 |
+| Gold in Wasser, 720 Elemente | 26 / 47 | 45 / 85 | 44 / 82 |
+| nahe Dipolresonanz (ε = −2,3 + 0,2i), 320 | 33 / 64 | 47 / 88 | 47 / 86 |
+| Glas (ε = 2,25), ωa = 1, 320 | 10 / 15 | 8 / 13 | 8 / 13 |
+
+Bei Metallen braucht der Calderón-Vorkonditionierer fast doppelt so viele Iterationen, bei Glas 20 % weniger – bei 1,5-fachen
+Kosten je Iteration in keinem Fall ein Gewinn. Die Lösungen stimmen überein (σ auf 3·10⁻¹¹). Der negative Eigenwert folgt aus
+Re ε < 0 selbst (bei ε = −1 entartete das Symbol, die quasistatische Flächenplasmonresonanz); keine Umordnung der Faktoren
+beseitigt ihn. Für T₁ bleibt der lokale Vorkonditionierer; der Punkt ist aus den offenen Aufgaben gestrichen.
+
+## Statische Nahanteile (v0.81)
+
+Bei Spektren wird je Wellenlänge alles neu aufgebaut, und bei gekrümmten Elementen kostet die Nahquadratur (Sauter-Schwab,
+adaptive Teilung, Singularitätssubtraktion) den größten Teil: bei 320 Elementen 79 % des Aufbaus (Mac, Gold in Wasser), bei
+720 Elementen 56 %. Ihr Aufwand steckt in der Geometrie (Teilung, Fußpunkte, Punkte), nicht im Kern – trotzdem wurde sie je
+Wellenzahl und je Operator (innen und außen) neu gerechnet.
+
+**Zerlegung.** Mit den Reihen s = −(1/4π) Σ_{n≥0} (ik)^{n+1} r^{n−1}/n! und v = −(1/4π) Σ_{n≥2} (n−1)(ik)^n r^{n−3}/n! des Kerns
+Φ_k n = s n + v z·n + v z∧n gilt exakt
+
+  Φ_k n = A₀ − ik A₁ + k² A₂ − (ik)³/2 · A₃ + R_k,
+
+mit den reellen, von k unabhängigen Anteilen A₀ (v = 1/(4πr³)), A₁ (s = 1/(4πr)), A₂ (v = 1/(8πr)), A₃ (s = r/(4π)) und dem Rest
+R_k aus den übrigen Reihengliedern (Konstanten und r², r³, …; für |k|r < 0,5 als Reihe ohne Auslöschung). Die Anteile tragen alle
+Singularitäten und den Knick |x − y|; R_k ist glatt bis auf Terme der Ordnung k⁴ r z. A₀ … A₃ werden je Netz mit der vollen
+Nahquadratur gerechnet, je Wellenzahl kommt nur R_k mit der Fernregel 7 × 7 dazu.
+
+- **Ein Durchlauf:** Alle Rechenschritte der Nahquadratur sind reell-linear (reelle Gewichte, Geometrie, Basis). Der komplexe
+  Kern s = 1/(4πr) + i r/(4π), v = 1/(4πr³) + i/(8πr) liefert daher in einem Durchlauf A₀ und A₁ im Realteil, A₂ und A₃ im
+  Imaginärteil; Skalar- (A₁, A₃) und Vektoranteile (A₀, A₂) landen in getrennten Komponenten. Die Singularitätssubtraktion nimmt
+  die Realteile (z/r³ analytisch und am Tangentialdreieck, 1/r analytisch), der Selbstterm zerlegt wie bisher nur z/r³.
+  Fünf getrennte Durchläufe kosteten 1,25 s, der gepackte 0,26 s – weniger als eine direkte Nahrechnung (0,31–0,39 s).
+- **Speicher:** gepackt in einfacher Genauigkeit, 504 B je Nahpaar (die Nahblöcke eines Operators: 1 008 B).
+- **A₄** (v = r/(4π), Glied k⁴ r) bleibt im Rest: gespeichert kaum genauer (k = 3, 320 Elemente: 2,8·10⁻⁶ statt 4,4·10⁻⁶) bei
+  doppeltem Aufwand. Ohne A₃ (nur A₀ … A₂) lag der Fehler benachbarter Paare bei 1·10⁻⁴ (Gold) bis 6·10⁻⁴ (k = 3), wie k³: Den
+  Knick k³|x − y| des Rests löst die Fernregel an zusammenstoßenden Elementen nicht auf.
+
+**Genauigkeit** (Nahblöcke gegen die direkte Rechnung, größte relative Abweichung je Block):
+
+| k | 320 Elemente | 720 Elemente |
+|---|---:|---:|
+| 0,5 | 4,8·10⁻⁸ | 4,6·10⁻⁸ |
+| 0,5·√(−11 + 1,2i) (im Gold) | 1,1·10⁻⁶ | 1,6·10⁻⁷ |
+| 1,5 | 4,5·10⁻⁷ | 1,0·10⁻⁷ |
+| 3 | 6,5·10⁻⁶ | 1,3·10⁻⁶ |
+
+Das liegt bei der Genauigkeit der Nahquadratur selbst (0,6–2,6·10⁻⁶) und fällt mit dem Netz. σ_ext der Goldkugel in Wasser
+ändert sich um 1,6·10⁻⁷ (320) bzw. 2·10⁻⁸ (720), zwei Goldkugeln um 5·10⁻⁷, die Kugel gegen Mie unverändert (−0,0068 %).
+
+**Aufbau** (Goldkugel in Wasser, sechs Wellenlängen, ε zwischen −13 und −9; Mac, 4 Threads, ein Lauf, grob):
+
+| | 320 Elemente | 720 Elemente |
+|---|---:|---:|
+| direkt (bis v0.80) | 6,5 s (Nahpaare 5,1 s) | 18,9 s (10,6 s) |
+| statisch, je Wellenlänge neu (Voreinstellung) | 3,3 s (−49 %) | 13,1 s (−31 %) |
+| Spektrum: Anteile einmal gerechnet, weitergegeben | 2,0 s (−70 %) | 10,3 s (−46 %) |
+
+Je Operator und Wellenzahl kostet die Kombination 0,01–0,06 s statt 0,3–0,75 s. Der Rest des Aufbaus sind die H-Matrizen. Die
+Voreinstellung lohnt schon für eine einzelne Wellenlänge (ein reeller Durchlauf statt zweier komplexer, Innen- und
+Außenoperator teilen ihn); `CurvedNearParams.static_split = False` rechnet wie bis v0.80.
+
+**Benutzung für Spektren:** `st = curved_near_static(mesh)` (gleiche `EntryParams`/`CurvedNearParams` wie die Probleme) oder
+`P.near_static()` einer früheren Wellenlänge an `CurvedScatteringProblem(..., near_static=st)` übergeben; mehrere Körper
+nehmen ihre Teile daraus (`curved_near_static_part`). Ein fremdes Netz (Elementzahl, Prüfsumme der Knoten) oder andere
+Quadraturparameter werden abgelehnt. Geschichtete Körper und das Zweitor nutzen die Zerlegung je Operator (Voreinstellung),
+geben die Anteile aber noch nicht über Wellenlängen weiter (seit v0.82: `CurvedNearCache`, nächster Abschnitt).
+
+### Zwischenspeicher für alle Klassen (v0.82)
+
+`CurvedNearCache` hält die statischen Anteile je Netz (Elementzahl, Prüfsumme der Knoten) und Quadraturparametern und rechnet
+nur, was fehlt (thread-sicher). `CurvedScatteringProblem`, `CurvedLayeredScatteringProblem` und `CurvedTwoPortProblem` nehmen
+ihn als `near_cache`; ohne legen die beiden letzten einen eigenen an, damit gleiche Netze innerhalb eines Problems (beide
+Helizitäten chiraler Gebiete) die Anteile teilen. Für ein Spektrum denselben Speicher an jede Wellenlänge übergeben. Geschichtete
+Körper rechnen mit `curved_layered_near_params()`, die anderen Klassen mit der Voreinstellung – andere Quadratur, also eigene
+Einträge im Speicher.
+
+Aufbau, vier Wellenlängen, Goldkern mit Glasschale in Wasser, 2 × 320 Elemente (Mac, grob; „ohne“ schon mit den statischen
+Anteilen je Operator aus v0.81):
+
+| | ohne Speicher | mit Speicher |
+|---|---:|---:|
+| geschichtet, d = 0,2 | 11,9 s | 6,0 s (−50 %) |
+| geschichtet, d = 0,05 | 54,8 s | 16,5 s (−70 %) |
+| Zweitor, d = 0,2 / 0,05 | 4,2 s / 4,4 s | 2,1 s / 2,1 s (−51 / −52 %) |
+
+Dünne Schichten gewinnen am meisten: Dort ist die Nahquadratur zwischen den dicht liegenden Flächen der teuerste Teil (v0.63).
+Die Ergebnisse sind gleich (σ auf 4·10⁻¹⁵; dieselben Anteile, nur einmal gerechnet).

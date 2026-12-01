@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.75** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.82** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -13,14 +13,14 @@ externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Proj
 | unstetig linear / quadratisch gekrümmt | `CurvedScatteringProblem` | v0.47 | Glas −0,012 %, Gold −0,007 %, etwa O(h⁴) |
 
 Die Herleitung, Messungen und Begründungen der gekrümmten Elemente stehen in `docs/results_curved.md` (Stufen 1, 2a, 1b,
-2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium, dünne Schichten erster Ordnung, auch chiral) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
+2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium, dünne Schichten erster Ordnung, auch chiral, Zweitor, Felder im Zweitor, statische Nahanteile) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
 
 ## Bauen und testen
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCBEM_BUILD_PYTHON=ON   # Python optional (pip install pybind11 numpy scipy)
 cmake --build build -j
-ctest --test-dir build --output-on-failure                              # 31 Tests mit Python, 30 ohne
+ctest --test-dir build --output-on-failure                              # 32 Tests mit Python, 31 ohne
 ctest --test-dir build -R "test_curved|test_linear" --output-on-failure # Teilmenge
 PYTHONPATH=build/python python3 -c "import cliffordbem as cb; print(cb.__version__)"
 pip install .                                                           # Python-Paket über scikit-build-core
@@ -131,7 +131,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
   Rückfall auf `__muldc3` (sichtbar mit `objdump -dr datei.obj | grep __muldc3`); das verhindert die Vektorisierung. In
   inneren Schleifen reell rechnen und in lokalen Feldern akkumulieren (v0.54: Produkt fast doppelt so schnell, bitgleich);
   seit v0.55 baut die Bibliothek mit `-fcx-fortran-rules` (`CBEM_FAST_COMPLEX`), dann gibt es keine Aufrufstellen mehr.
-  Laufzeiten nie nur für den Aufbau messen: das Lösen kostete bei 1 280 Elementen ebenso viel.
+  Laufzeiten nie nur für den Aufbau messen: das Lösen kostete bei 1 280 Elementen ebenso viel. Keine Laufzeiten auf dem
+  Linux-Rechner (Mehrbenutzer, fremde Last) und keine auf dem Mac (8 GB, Auslagerung).
 - Prototypen mit eigenen `CBEM_OMP`-Schleifen mit `-DCBEM_USE_OPENMP` bauen (sonst laufen nur die Bibliotheksschleifen
   parallel; v0.61 sah die H-Matrix deshalb zunächst fünfmal zu langsam aus). Laufzeiten mit Threads über die Summe der
   Blockzeiten gegen die Wandzeit prüfen.
@@ -148,6 +149,11 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 - Flächenableitungen unstetiger (linearer) Dichten nie nur elementweise bilden: Die gebrochene Ableitung kennt die Sprünge
   zwischen Elementen nicht, konvergiert nur mit O(h²) und kann bei großen Kontrasten ganz versagen (dünne Schicht, die Gold
   verdrängt: +95 % statt −0,4 %). Kantenterme mit dem Mittel der Nachbarspuren (v0.73, `curved_thin_layer_blocks`).
+- Galerkin-Projektionen nicht invertieren, wo das Gegenstück die Projektion selbst nimmt: Im gekrümmten Zweitor ergab die
+  Kernspur über (J_G)⁻¹ statt J_G vor E₁ an Gold 8·10⁻⁴ statt 3·10⁻⁵ Abweichung (neutrale Schicht; v0.76). Ableitungen
+  stückweise linearer Dichten sind in Koeffizienten nur O(h) genau, in der Galerkin-Form O(h⁴) – Prüfungen schwach formulieren.
+  Dasselbe begrenzt das Zweitor: Spuren, die auf Skalen unter h spitz sind (Dipol nah an einer Schichtfläche), gibt B_G
+  nicht wieder (v0.78: +55 % statt +4 %); solche Quellen über Integraloperatoren (E₁, E₂) einkoppeln oder ablehnen.
 - Sauter-Schwab stagniert bei gestreckten Elementen (Seitenverhältnis > 1,6) bei etwa 3·10⁻⁵; dort halbanalytisch.
 - ACA erhält Symmetrien nicht exakt (Spiegelsymmetrie chiral: 4·10⁻⁶ bei ε = 10⁻⁴); Symmetrietests mit ε = 10⁻⁶.
 - Gold und andere Metalle reagieren empfindlich (Resonanz, Absorption fern der Resonanz verstärkt Fehler etwa um
@@ -157,8 +163,11 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 
 1. **Aufbau gekrümmter Elemente weiter beschleunigen**: auf dem Windows-Rechner (v0.57) 23 s bei 1 280 Elementen
    (Gold, ein Kern, `prototype/curved/build_profile.cpp`): H-Matrizen ≈ 11 s (ACA auf Quadraturpunkten seit v0.64 eingebaut,
-   `HMatrixParams::point_aca`, Laufzeit auf dem Linux-Rechner noch zu messen, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
-   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Kein großer Einzelhebel mehr (results_curved.md).
+   `HMatrixParams::point_aca`, Laufzeit noch zu messen – nur auf einem Rechner ohne fremde Last, der Linux-Rechner ist ein
+   Mehrbenutzer-Rechner –, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
+   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Seit v0.81 Nahpaare aus statischen Anteilen (ein reeller Durchlauf je Netz,
+   je Wellenzahl nur der glatte Rest; Mac grob: Aufbau −31 bis −49 %, Spektren −46 bis −70 %); verbleibend vor allem die H-Matrizen.
+   Seit v0.82 für alle gekrümmten Klassen über `CurvedNearCache` (Spektren: denselben Speicher an jede Wellenlänge).
    Sauter-Schwab auf verzerrten Elementen (längste Kante/Höhe > 1,7) konvergiert langsam (Ausreißer bis 10⁻⁴ auf
    Gmsh-Netzen) – Ordnung nach Elementform wählen? Lösen kostet so viel wie der Aufbau. Immer erst messen.
 2. **Nahfeld und Kräfte auf gekrümmten Elementen (Rest):** Karten seit v0.61 mit H-Matrix (ab 4 000 Punkten, so schnell
@@ -166,15 +175,24 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Element) bestimmt, nicht von Kernauswertungen. Kraft aus Randspuren und Fernfeld nur als zusätzliche Gegenprobe.
 3. Gekrümmte Elemente: Vorkonditionierung gemessen (results_curved.md): Iterationen durch das Hauptsymbol (Materialkontrast)
    festgelegt, lokale Vorkonditionierer (Block, HODLR) wirkungslos; Krylov-Recycling über mehrere rechte Seiten
-   ebenfalls gemessen und ohne Nutzen (≤ 16 % Iterationen, keine Zeit; breites Spektrum ohne Ausreißer). Offen nur noch
-   Calderón-Vorkonditionierung (jede Iteration etwa doppelt so teuer).
+   ebenfalls gemessen und ohne Nutzen (≤ 16 % Iterationen, keine Zeit; breites Spektrum ohne Ausreißer). Calderón-
+   Vorkonditionierung nach v0.80 gemessen und ohne Gewinn (bei Metallen bleibt im Symbol ein Eigenwert mit negativem Realteil:
+   Gold 26 → 50 Iterationen, Glas 10 → 8 bei 1,5-fachen Kosten je Iteration; `prototype/curved/calderon_*`).
    Geschichtete Körper gekrümmt seit v0.62 (lineare Elemente bringen an glatten Körpern nichts); Aufbau dünner Schichten
    v0.63 (d = 0,01: 80–160 s statt 290–430 s; äußeres Kriterium 3, polare Korrektur). Offen: das Band der Breite d um die
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
-   Zweitor auf gekrümmten Elementen (dünne Schichten erster Ordnung seit v0.73, chiral seit v0.75; Felder in Schichten auch
-   für ebene Elemente seit v0.74).
-4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
-5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
+   Zweitor auf gekrümmten Elementen seit v0.76 (Vorkonditionierer mit innerem GMRES und tanh als Chebyshev-Polynom seit v0.80:
+   dicke Schichten 30–40 % billiger; offen: tanh selbst kostet bei dicken Schichten so viel wie E₁ + E₂ (Resolventen); Dipole in einer Schicht des Zweitors – abgelehnt, weil B_G am Dipol spitze Spuren nicht
+   wiedergibt; dafür die exakte Formulierung; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit v0.78, Kräfte seit v0.79). Dünne Schichten erster Ordnung
+   seit v0.73, chiral seit v0.75; Felder in Schichten auch für ebene Elemente seit v0.74.
+4. **Erster Lauf von `test_curved_layered` auf dem Mac (nach v0.81, 4 Threads)**: Teile (8)–(10), (12b/c), (13) bestehen; drei
+   Prüfungen nicht, alle unabhängig von v0.81 (mit `static_split = False` bitgleich): (11b) Impulsbilanz Dipol in der Schale
+   0,2 – hängt vom Kugelradius ab (R = 1,5 / 2 / 3 / 5: 0,23 / 0,03 / 0,018 / 0,014), nicht von der Winkelauflösung; Dipol im Kern
+   derselben Geometrie 1,4·10⁻⁴. Nahe der Schale ist das Feld aus der am Dipol spitzen Außenspur zu ungenau, ein Rest von 1,4 %
+   bleibt aber auch weit weg – Ursache offen. (11d) chirales Wasser 0,1: Parallelfläche 0,2 vom Dipol (Quadratur; bei 1,5 hält die
+   Bilanz in beiden Formulierungen, v0.79). (12a) verlangt Bitgleichheit, gilt nur mit einem Thread (ctest).
+5. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
+6. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
    Spitzen im C++-Kern, Substrate, parallele Tests auf Mehrkernrechnern, Stabilität der Dünnschicht-Näherung für d ≳ h.
 
 ## Kurzbeispiel (Python)

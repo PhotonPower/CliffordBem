@@ -90,6 +90,22 @@ inline CurvedNearParams curved_layered_near_params() {
     return np;
 }
 
+// Dipolraten aus dem Streufeld Fs am Dipolort (Multivektor im Quellmedium m) und der Spur he auf dem Rand me des Aussenraums
+// (bei Quelle im Aussenraum, src_outside, nur der Streuanteil: Spur minus Dipolspur); gesamt, strahlend (Fernfeld, je
+// Helizitaet), nicht strahlend, g_lum wie CurvedLayeredScatteringProblem::dipole_rates (v0.78 herausgeloest, rechnet
+// unveraendert; gemeinsam mit CurvedTwoPortProblem). distance und too_close setzt der Aufrufer.
+DipoleRates curved_dipole_rates(const Multivector& Fs, const Medium& m, bool src_outside, const QuadraticMesh& me, const std::vector<cplx>& he,
+                                const Medium& ext, real omega, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta);
+
+// Kraft auf den Emitter aus dem Gradienten des Streufeldes am Dipolort (Quellmedium m): 1/2 Re[sum p_j grad E_s,j* + m_j grad H_s,j*]
+// minus Rueckstoss des freien Dipols (achiral (omega k^3/(12 pi)) Re(p x m*), chiral free_dipole_recoil), und abgestrahlter Impuls
+// aus der Spur he auf dem Rand me des Aussenraums (Quelle aussen: Streuanteil, src_outside; der freie Dipol wird je Kanal
+// addiert). Wie CurvedLayeredScatteringProblem::emitter_force / radiated_momentum (v0.79 herausgeloest, rechnen unveraendert;
+// gemeinsam mit CurvedTwoPortProblem).
+Vec3 emitter_force_from_gradient(const FieldGradient& g, const Medium& m, real omega, const CVec3& p, const CVec3& md);
+Vec3 curved_radiated_momentum(const QuadraticMesh& me, const std::vector<cplx>& he, const Medium& ext, real omega, bool src_outside, const Vec3& r0,
+                              const CVec3& p, const CVec3& md, int ntheta);
+
 class CurvedLayeredTransmissionOperator {
 public:
     struct Region {
@@ -112,8 +128,10 @@ private:
 
 class CurvedLayeredScatteringProblem {
 public:
+    // near_cache (v0.82): statische Nahanteile je Gebietsrand aus dem Zwischenspeicher (Spektren: denselben an jede Wellenlaenge);
+    // ohne einen eigenen, der beide Helizitaeten chiraler Gebiete teilt
     CurvedLayeredScatteringProblem(const CurvedLayeredGeometry& g, real omega, HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {},
-                                   CurvedNearParams np = curved_layered_near_params());
+                                   CurvedNearParams np = curved_layered_near_params(), std::shared_ptr<CurvedNearCache> near_cache = nullptr);
     LayeredResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
     // beliebige Anregung (v0.65): be = Spur des einfallenden Feldes auf exterior_mesh() (z. B. project_incident_curved);
     // r.h = Aussenspuren aller Flaechen wie bei solve_plane_wave, sigma_ext und forward bleiben 0

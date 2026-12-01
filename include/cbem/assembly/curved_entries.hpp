@@ -16,10 +16,14 @@
 //    gekruemmten Elementen nicht; die Kriterien sind an der ebenen Gegenprobe gegen LinearKernelEntries eingestellt.
 // Basis je Element orthonormal bezueglich der gekruemmten Flaeche: psi = S lambda, S = L^{-1} (curved_psi_matrices).
 #include <array>
+#include <complex>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include "cbem/assembly/kernel_entries.hpp"
 #include "cbem/geometry/quadratic_mesh.hpp"
+#include "cbem/kernel/dirac_kernel.hpp"
 
 namespace cbem {
 
@@ -73,12 +77,76 @@ struct CurvedNearParams {
     // Elementgroesse mit einem Blatt 6e-6; docs/results_curved.md).
     int polar_radial = 0, polar_angular = 0;
     real polar_below = 1e300;
+    // Nahpaare aus statischen Anteilen und glattem Rest (v0.81, CurvedNearStatic): je Operator ein Durchlauf der Nahquadratur mit
+    // reellem Kern statt des komplexen, danach je Wellenzahl nur der Rest mit der Fernregel. false: direkt wie bis v0.80
+    bool static_split = true;
+};
+// gleiche Quadraturparameter der Nahpaare (alles ausser static_split)
+bool same_near_quadrature(const EntryParams& a, const CurvedNearParams& na, const EntryParams& b, const CurvedNearParams& nb);
+
+// Von k unabhaengige Nahanteile (v0.81). Mit den Reihen s = -(1/4pi) sum_{n>=0} (ik)^{n+1} r^{n-1}/n! und
+// v = -(1/4pi) sum_{n>=2} (n-1) (ik)^n r^{n-3}/n! zerfaellt der Kern exakt in fuenf statische Anteile und einen glatten Rest:
+//   Phi_k n = A_0 + (-ik) A_1 + k^2 A_2 - (ik)^3/2 A_3 - (ik)^4/8 A_4 + R_k,
+//   A_0: v = 1/(4 pi r^3), A_1: s = 1/(4 pi r), A_2: v = 1/(8 pi r), A_3: s = r/(4 pi), A_4: v = r/(4 pi) (reell, ohne k);
+//   R_k: die uebrigen Reihenglieder (s: Konstante und r^2, r^3, ...; v: Konstante und r^2, ...), glatt bis auf Terme der Ordnung
+//   k^5 r^3. Die statischen Anteile tragen alle Knicke und Singularitaeten: Sie werden je Netz einmal mit der vollen Nahquadratur
+//   gerechnet (Sauter-Schwab, adaptiv, Singularitaetssubtraktion), je Wellenzahl kommt nur R_k mit der Fernregel 7 x 7 dazu. Mit nur
+//   A_0 ... A_2 lag der Fehler benachbarter Paare bei 1e-4 (Gold) bis 6e-4 (k = 3), wie k^3 (Knick |x - y| im Rest).
+//   Spart die Nahquadratur je Wellenlaenge eines Spektrums und teilt sie zwischen Innen- und Aussenoperator.
+struct CurvedNearStatic {
+    std::size_t elements = 0;
+    real checksum = 0;                                        // Pruefsumme der Geometrie (gleiches Netz)
+    EntryParams prm; CurvedNearParams np;
+    std::vector<std::vector<std::size_t>> nb;                 // Nahpaare je Element (aufsteigend)
+    // je Paar ein gepackter Block (psi-Basis, einfache Genauigkeit): Realteil A_0 (Vektor-Komponenten 0, 4, 5, 6) und A_1
+    // (Skalar-Komponenten 1, 2, 3), Imaginaerteil A_2 und A_3 entsprechend; optional A_4 (Vektor-Komponenten)
+    std::vector<std::vector<std::array<std::complex<float>, 9 * kCurvedComps>>> P;
+    std::vector<std::vector<std::array<float, 9 * kCurvedComps>>> A4;     // leer, wenn A_4 im Rest bleibt
+    bool with_a4() const { return !A4.empty(); }
+    double seconds = 0;
+    std::size_t pairs() const { std::size_t n = 0; for (auto& v : nb) n += v.size(); return n; }
+};
+// statische Nahanteile eines Netzes (gleiche EntryParams/CurvedNearParams wie die Operatoren, die sie benutzen). A_4 im Rest
+// (Voreinstellung): Abweichung der Nahbloecke gegen die direkte Rechnung bei 720 Elementen 3e-8 (k = 0,5) bis 1,3e-6 (k = 3);
+// mit A_4 gespeichert kaum genauer (k = 3, 320 Elemente: 2,8e-6 statt 4,4e-6) bei doppeltem Aufwand
+std::shared_ptr<const CurvedNearStatic> curved_near_static(const QuadraticMesh& mesh, EntryParams prm = {}, CurvedNearParams np = {},
+                                                          bool with_a4 = false);
+// Teil eines Netzes (Elemente begin ... begin + part.size() - 1 von st, z. B. ein Koerper aus merge_quadratic): Nahpaare innerhalb
+// des Teils, neu nummeriert
+std::shared_ptr<const CurvedNearStatic> curved_near_static_part(const CurvedNearStatic& st, const QuadraticMesh& part, std::size_t begin);
+// Pruefsumme der Geometrie (Knoten und Kantenmitten)
+real curved_mesh_checksum(const QuadraticMesh& mesh);
+
+// Zwischenspeicher statischer Nahanteile (v0.82): je Netz (Elementzahl, Pruefsumme) und Quadraturparameter einmal gerechnet und an
+// alle Operatoren weitergegeben, die dasselbe Netz benutzen -- Aussen- und Innenoperatoren, beide Helizitaeten chiraler Gebiete,
+// alle Gebiete geschichteter Koerper, die Flaechen des Zweitors und vor allem alle Wellenlaengen eines Spektrums (denselben
+// Speicher an jedes Problem uebergeben). Thread-sicher.
+class CurvedNearCache {
+public:
+    // vorhandene Anteile oder neu gerechnet (und abgelegt)
+    std::shared_ptr<const CurvedNearStatic> get(const QuadraticMesh& mesh, const EntryParams& ep, const CurvedNearParams& np);
+    void put(std::shared_ptr<const CurvedNearStatic> st);
+    std::size_t size() const;
+    std::size_t hits() const;
+    std::size_t misses() const;
+    double seconds() const;                                  // Rechenzeit aller abgelegten Anteile
+    void clear();
+private:
+    mutable std::mutex mu_;
+    std::vector<std::shared_ptr<const CurvedNearStatic>> items_;
+    std::size_t hits_ = 0, misses_ = 0;
 };
 
 class CurvedKernelEntries {
 public:
     static constexpr int block_size = 3;
     CurvedKernelEntries(const QuadraticMesh& mesh, cplx k, EntryParams prm = {}, CurvedNearParams np = {});
+    // mit statischen Nahanteilen (v0.81): Nahblöcke = A_0 + (-ik) A_1 + k^2 A_2 + R_k (R_k mit der Fernregel); st muss zu mesh,
+    // prm und np passen (geprueft: Elementzahl, Pruefsumme, Parameter)
+    CurvedKernelEntries(const QuadraticMesh& mesh, cplx k, std::shared_ptr<const CurvedNearStatic> st, EntryParams prm = {},
+                        CurvedNearParams np = {});
+    // Rest R_k eines Elementpaares in der psi-Basis (Fernregel 7 x 7)
+    CurvedBlock block_remainder(std::size_t i, std::size_t j) const;
     const QuadraticMesh& mesh() const { return m_; }
     cplx wavenumber() const { return k_; }
     std::size_t elements() const { return m_.size(); }
@@ -109,9 +177,22 @@ public:
     std::size_t near_pairs() const { return n_near_; }
     double near_seconds() const { return t_near_; }
 
+    // statischer Modus (nur fuer curved_near_static): 0 gepackt (A_0 + i A_2 im Vektor-, A_1 + i A_3 im Skalaranteil), 4: A_4; -1 voller Kern
+    void set_static_mode(int mode) { kmode_ = mode; }
+    std::vector<std::vector<CurvedBlock>> near_blocks(const std::vector<std::vector<std::size_t>>& nb) const;
+    std::vector<std::vector<std::size_t>> near_lists() const;
+
 private:
     const QuadraticMesh& m_;
     cplx k_;
+    int kmode_ = -1;
+    std::shared_ptr<const CurvedNearStatic> st_;
+    KernelValue kern(const Vec3& z) const {
+        if (kmode_ < 0) return dirac_kernel_fast(z, k_);
+        const real r = norm(z);
+        if (kmode_ == 0) return {cplx(1.0 / (4 * pi * r), r / (4 * pi)), cplx(1.0 / (4 * pi * r * r * r), 1.0 / (8 * pi * r))};
+        return {0.0, r / (4 * pi)};
+    }
     EntryParams prm_;
     CurvedNearParams np_;
     QuadRule r7_, ro_, rc_;   // Dunavant 7; Blattregeln der aeusseren Integration und der Korrektur

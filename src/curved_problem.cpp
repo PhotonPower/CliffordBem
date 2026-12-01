@@ -61,17 +61,27 @@ cplx forward_amplitude_curved(const QuadraticMesh& m, const std::vector<cplx>& h
 }
 
 CurvedScatteringProblem::CurvedScatteringProblem(const std::vector<QuadraticMesh>& bodies, const std::vector<Medium>& media, real omega,
-                                                 Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np)
+                                                 Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np,
+                                                 std::shared_ptr<const CurvedNearStatic> near_static, std::shared_ptr<CurvedNearCache> near_cache)
     : parts_(bodies), omega_(omega), outer_(outer) {
     if (media.size() != bodies.size() || bodies.empty()) throw std::invalid_argument("CurvedScatteringProblem: ein Medium je Koerper");
     { std::vector<const TriangleMesh*> ps; for (auto& b : parts_) ps.push_back(&b.flat); require_separated_all(ps, {}, "CurvedScatteringProblem"); }
     all_ = merge_quadratic(parts_, &begin_);
+    // statische Nahanteile (v0.81): einmal fuer die Vereinigung, Teile je Koerper daraus; Aussen- und Innenoperatoren teilen sie
+    std::vector<std::shared_ptr<const CurvedNearStatic>> st_part;
+    if (np.static_split && ep.cache_near) {
+        st_ = near_static ? near_static : near_cache ? near_cache->get(all_, ep, np) : curved_near_static(all_, ep, np);
+        for (std::size_t b = 0; b < parts_.size(); ++b) st_part.push_back(parts_.size() == 1 ? st_ : curved_near_static_part(*st_, parts_[b], begin_[b]));
+    }
+    const std::shared_ptr<const CurvedNearStatic>* cur = nullptr;          // statische Anteile fuer das naechste add
     auto add = [&](const QuadraticMesh& mesh, cplx k) -> CurvedCauchyOperator* {
-        ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
+        if (cur && *cur) ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, *cur, ep, np));
+        else ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
         hms_.push_back(std::make_unique<CurvedHMatrix>(*ents_.back(), hp));
         cops_.push_back(std::make_unique<CurvedCauchyOperator>(mesh, *hms_.back()));
         return cops_.back().get();
     };
+    cur = &st_;
     if (std::abs(outer.chi) > 0) {                                      // chirales Aussenmedium (v0.59): P+ E_{k+} + P- E_{k-}
         CurvedCauchyOperator* op = add(all_, outer.k(omega, +1));
         CurvedCauchyOperator* om = add(all_, outer.k(omega, -1));
@@ -81,6 +91,7 @@ CurvedScatteringProblem::CurvedScatteringProblem(const std::vector<QuadraticMesh
     std::vector<const BoundaryOperator*> blocks;
     for (std::size_t b = 0; b < parts_.size(); ++b) {
         const Medium& md = media[b];
+        cur = st_part.empty() ? nullptr : &st_part[b];
         if (std::abs(md.chi) > 0) {
             CurvedCauchyOperator* pp = add(parts_[b], md.k(omega, +1));
             CurvedCauchyOperator* pm = add(parts_[b], md.k(omega, -1));
