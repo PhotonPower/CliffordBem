@@ -530,6 +530,32 @@ d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen 
                  const auto reg = nogil([&] { return P.locate(x); });
                  return py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
              }, "points"_a, "Gebiet je Punkt: 0 aussen, region_base(b) Kern, region_base(b) + 1 + i Schicht i")
+        // Dipole (v0.78)
+        .def("dipole_rhs", [](const CurvedTwoPortProblem& P, const Vec3& r0, const CVec3& p, const CVec3& md) {
+                 int reg = 0;
+                 auto b = nogil([&] { return P.dipole_rhs(r0, p, md, &reg); });
+                 return py::make_tuple(to_numpy(b), reg);
+             }, "r0"_a, "p"_a, "md"_a = CVec3{}, "rechte Seite (Laenge unknowns) und Quellgebiet")
+        .def("solve_dipole", &CurvedTwoPortProblem::solve_dipole, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>(), "Dipol aussen, im Kern oder in einer Schicht (v0.78)")
+        .def("solve_full", [](const CurvedTwoPortProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.size() / 24, "b");
+                 return nogil([&] { return P.solve_full(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{}, "beliebige rechte Seite der Laenge unknowns (z. B. dipole_rhs)")
+        .def("dipole_rates", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) {
+                 auto hv = to_trace24(h, P.size() / 24, "h");
+                 return nogil([&] { return P.dipole_rates(hv, r0, p, md, ntheta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 40,
+             "Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets (strahlend: Fernfeld im Aussenraum)")
+        .def("dipole_near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                     const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.dipole_near_field(hv, r0, p, md, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
         .def_property_readonly("regions", &CurvedTwoPortProblem::regions)
         .def("region_base", &CurvedTwoPortProblem::region_base, "b"_a = 0, "Gebiet des Kerns von Koerper b")
         .def("region_medium", &CurvedTwoPortProblem::region_medium, "r"_a)

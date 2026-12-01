@@ -818,6 +818,24 @@ def test_curved_twoport():
     Fc = T.region_representation(1, r.h, pts)
     assert Fc.shape == (3, 8) and np.abs(Fc[2]).max() < 0.05 * np.abs(Fc[0]).max()
     assert raises(ValueError, T.region_representation, 3, r.h, pts)
+    # Dipole (v0.78): duenne neutrale Schicht wie der homogene Koerper der exakten Formulierung, Quellgebiete
+    g = cb.CurvedLayeredGeometry()
+    g.add_body(q2, gold)
+    E = cb.CurvedLayeredScatteringProblem(g, 0.5, near=cb.CurvedNearParams())
+    r0, pz = (0.0, 0.0, 1.6), (0.0, 0.0, 1.0)
+    Re = E.dipole_rates(E.solve_dipole(r0, pz, options=so).h, r0, pz)
+    Rt = P.dipole_rates(P.solve_dipole(r0, pz, options=so).h, r0, pz)
+    assert abs(Rt.total / Re.total - 1) < 2e-3 and abs(Rt.radiative / Re.radiative - 1) < 2e-3, (Rt.total / Re.total - 1, Rt.radiative / Re.radiative - 1)
+    b0, reg0 = T.dipole_rhs((0.0, 0.0, 1.5), pz)
+    b2, reg2 = T.dipole_rhs((0.0, 0.0, 0.3), pz)
+    assert (reg0, reg2) == (0, 1) and len(b2) == T.unknowns
+    assert np.abs(b2[:24 * 80]).max() > 0 and np.abs(b2[24 * 80:]).max() == 0      # Kern: nur Zeile I
+    assert raises(ValueError, T.dipole_rhs, (0.0, 0.0, 1.1), pz)                     # Dipol in der Schicht abgelehnt
+    rd = T.solve_full(b2, so)
+    Rd = T.dipole_rates(rd.h, (0.0, 0.0, 0.3), pz)
+    assert Rd.total > 0 and Rd.radiative > 0 and not Rd.too_close
+    fd = T.dipole_near_field(rd.h, (0.0, 0.0, 0.3), pz, (0, 0, 0), np.array([[0.0, 0.0, 2.0], [0.0, 0.0, 0.6]]))
+    assert list(fd["region"]) == [0, 1]
     assert raises(ValueError, cb.CurvedTwoPortBody, [q2], gold, [cb.Coating(0.2, glass)])
     assert raises(ValueError, cb.CurvedTwoPortProblem, q2, gold, [], 0.5)
 

@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.77** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.78** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -152,6 +152,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 - Galerkin-Projektionen nicht invertieren, wo das Gegenstück die Projektion selbst nimmt: Im gekrümmten Zweitor ergab die
   Kernspur über (J_G)⁻¹ statt J_G vor E₁ an Gold 8·10⁻⁴ statt 3·10⁻⁵ Abweichung (neutrale Schicht; v0.76). Ableitungen
   stückweise linearer Dichten sind in Koeffizienten nur O(h) genau, in der Galerkin-Form O(h⁴) – Prüfungen schwach formulieren.
+  Dasselbe begrenzt das Zweitor: Spuren, die auf Skalen unter h spitz sind (Dipol nah an einer Schichtfläche), gibt B_G
+  nicht wieder (v0.78: +55 % statt +4 %); solche Quellen über Integraloperatoren (E₁, E₂) einkoppeln oder ablehnen.
 - Sauter-Schwab stagniert bei gestreckten Elementen (Seitenverhältnis > 1,6) bei etwa 3·10⁻⁵; dort halbanalytisch.
 - ACA erhält Symmetrien nicht exakt (Spiegelsymmetrie chiral: 4·10⁻⁶ bei ε = 10⁻⁴); Symmetrietests mit ε = 10⁻⁶.
 - Gold und andere Metalle reagieren empfindlich (Resonanz, Absorption fern der Resonanz verstärkt Fehler etwa um
@@ -177,7 +179,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    v0.63 (d = 0,01: 80–160 s statt 290–430 s; äußeres Kriterium 3, polare Korrektur). Offen: das Band der Breite d um die
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
    Zweitor auf gekrümmten Elementen seit v0.76 (offen: Vorkonditionierer, der die Kopplung über die Schichten kennt – jede
-   Teilschicht kostet Iterationen; Dipole und Kräfte mit Quellen in der Schicht im Zweitor; Felder in Kern und Schicht seit v0.77). Dünne Schichten erster Ordnung
+   Teilschicht kostet Iterationen; Dipole in einer Schicht des Zweitors – abgelehnt, weil B_G am Dipol spitze Spuren nicht
+   wiedergibt; dafür die exakte Formulierung; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit v0.78). Dünne Schichten erster Ordnung
    seit v0.73, chiral seit v0.75; Felder in Schichten auch für ebene Elemente seit v0.74.
 4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
 5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um

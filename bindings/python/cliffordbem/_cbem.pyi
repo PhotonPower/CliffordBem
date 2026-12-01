@@ -2089,6 +2089,18 @@ class CurvedTwoPortProblem:
         ...
     def apply(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         ...
+    def dipole_near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
+        """
+        Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)
+        """
+    def dipole_rates(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., ntheta: typing.SupportsInt | typing.SupportsIndex = 40) -> DipoleRates:
+        """
+        Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets (strahlend: Fernfeld im Aussenraum)
+        """
+    def dipole_rhs(self, r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ...) -> tuple[numpy.typing.NDArray[numpy.complex128], int]:
+        """
+        rechte Seite (Laenge unknowns) und Quellgebiet
+        """
     def exterior_trace(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         """
         Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)
@@ -2126,6 +2138,14 @@ class CurvedTwoPortProblem:
     def region_representation(self, region: typing.SupportsInt | typing.SupportsIndex, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> numpy.typing.NDArray[numpy.complex128]:
         """
         Cauchy-Darstellung von Kern oder Schicht (M x 8); ausserhalb des Gebiets null bis auf Diskretisierungs- und Modellfehler
+        """
+    def solve_dipole(self, r0: _Vec3Like, p: _CVec3Like, md: _CVec3Like = ..., options: SolveOptions = ...) -> LayeredResult:
+        """
+        Dipol aussen, im Kern oder in einer Schicht (v0.78)
+        """
+    def solve_full(self, b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], options: SolveOptions = ...) -> LayeredResult:
+        """
+        beliebige rechte Seite der Laenge unknowns (z. B. dipole_rhs)
         """
     def solve_plane_wave(self, d: _Vec3Like, p: _CVec3Like, options: SolveOptions = ...) -> LayeredResult:
         ...

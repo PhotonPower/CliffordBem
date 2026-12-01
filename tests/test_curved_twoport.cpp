@@ -2,7 +2,7 @@
 // neutrale Schicht gegen den homogenen Koerper, Glasschale duenn und dick gegen Aden-Kerker (dieselben exakten Werte wie
 // test_twoport), Grenzfall duenner Schicht gegen die Naeherung erster Ordnung (v0.73), chirale Schale (CD gegen
 // mie_chiral_layered.py, Spiegelsymmetrie), Mehrfachschichten (Zerlegung, Oxid + Glas), Unterteilung dicker Schichten,
-// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld.
+// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld; Dipole aussen und im Kern (v0.78).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -196,6 +196,49 @@ int main() {
             CHECK(wc < 4e-3 && ws < 0.02 && wo < 4e-3, "Felder weichen von Mie ab");
             CHECK(nc < 2e-3 && ns < 2e-3, "Darstellung verschwindet ausserhalb des Gebiets nicht");
         }
+    }
+    // 10. Dipole (v0.78), Wasser aussen. (a) Dipol aussen bei r = 1,3 vor einem Goldkern mit Wasserschicht bis 1,05 (Schicht aus
+    //     Aussenmedium: Mie der Goldkugel, Werte wie test_curved_layered (8)), 2 x 720; gemessen radial +0,69 % (exakte Formulierung
+    //     +0,38 %), tangential +3,4 % (+3,9 %), strahlend <= 4e-4. (b) verlustfreier Kern eps 4 mit Glasschale bis 1,2, Dipol im Kern:
+    //     nicht strahlend = 0 bis auf die Diskretisierung (gemessen 4,8e-5); (c) Reziprozitaet Kern - aussen (5,7e-5); (d) Dipol in
+    //     der Schicht abgelehnt (dort tangential +55 %, siehe curved_twoport_problem.hpp)
+    {
+        const Medium water{1.7689, 1.0, 0.0}, eps4{4.0};
+        const CVec3 pz{0.0, 0.0, 1.0};
+        const real ref[2][2] = {{18.211229459304686, 13.739638297909925}, {1.3759576049583395, 0.22199680651904463}};
+        {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(6), quadratic_icosphere(6, 1.05)}, gold, {Coating{0.05, water}}}}, om, water, hp);
+            const Vec3 r0(0, 0, 1.3);
+            for (int o = 0; o < 2; ++o) {
+                const CVec3& p = o ? px : pz; int reg = -1; P.dipole_rhs(r0, p, CVec3{}, &reg);
+                const auto r = P.solve_dipole(r0, p, CVec3{}, so); const DipoleRates R = P.dipole_rates(r.h, r0, p);
+                const double et = R.total / ref[o][0] - 1, er = R.radiative / ref[o][1] - 1;
+                std::printf("  Dipol aussen (%s), 2 x 720: gesamt %+.3f %%, strahlend %+.4f %% gegen Mie, Abstand %.3f\n", o ? "tangential" : "radial",
+                            100 * et, 100 * er, R.distance);
+                CHECK(reg == 0 && !R.too_close, "Dipol aussen: Gebiet %d, zu nah %d", reg, int(R.too_close));
+                CHECK(std::abs(et) < (o ? 0.06 : 0.015) && std::abs(er) < 2e-3, "Dipol aussen weicht von Mie ab: %.2e / %.2e", et, er);
+            }
+        }
+        const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(6), quadratic_icosphere(6, 1.2)}, eps4, {Coating{0.2, glass}}}}, om, water, hp);
+        double wc = 0;
+        for (int o = 0; o < 2; ++o) {
+            const CVec3& p = o ? px : pz; const Vec3 x(0.3, 0, 0.4);
+            const auto r = P.solve_dipole(x, p, CVec3{}, so); const DipoleRates R = P.dipole_rates(r.h, x, p);
+            wc = std::max(wc, std::abs(R.nonradiative / R.total));
+            CHECK(P.locate({x})[0] == P.region_base() && !R.too_close, "Dipol im Kern falsch zugeordnet oder zu nah");
+        }
+        const Vec3 x2(0.5, -0.9, 1.4), x3(0.2, 0.1, -0.5);
+        const CVec3 p2{1.0, 0.2, cplx(-0.4, 0.3)}, p3{0.0, 1.0, 0.7};
+        auto E_at = [&](const Vec3& xs, const CVec3& ps, const Vec3& xe) {
+            const auto r = P.solve_dipole(xs, ps, CVec3{}, so); return P.dipole_near_field(r.h, xs, ps, CVec3{}, {xe})[0].E; };
+        auto dotp = [](const CVec3& a, const CVec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        const cplx a23 = dotp(p3, E_at(x2, p2, x3)), a32 = dotp(p2, E_at(x3, p3, x2));
+        const double erec = std::abs(a23 - a32) / std::abs(a23);
+        bool thrown = false; try { P.dipole_rhs(Vec3(0, 0, 1.1), pz); } catch (const std::invalid_argument&) { thrown = true; }
+        std::printf("  verlustfreier Kern, Dipol im Kern: nicht strahlend / gesamt %.1e; Reziprozitaet Kern - aussen %.1e\n", wc, erec);
+        CHECK(wc < 5e-4, "verlustfreier Kern absorbiert: %.1e", wc);
+        CHECK(erec < 1e-3, "Reziprozitaet verletzt: %.1e", erec);
+        CHECK(thrown, "Dipol in der Schicht nicht abgelehnt");
     }
     REPORT();
 }

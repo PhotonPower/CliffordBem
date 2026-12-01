@@ -6,7 +6,9 @@
 
 #include "cbem/geometry/sauter_schwab.hpp"
 #include "cbem/linalg/dense.hpp"
+#include "cbem/problems/curved_layered_problem.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
+#include "cbem/sources/dipole.hpp"
 
 namespace cbem {
 
@@ -486,62 +488,81 @@ void field_from_multivector(const Multivector& F, const Medium& md, CVec3& E, CV
 }
 }  // namespace
 
+CurvedTwoPortProblem::Where CurvedTwoPortProblem::where(const Vec3& x) const {
+    Where w;
+    for (std::size_t b = 0; b < B_.size(); ++b) {
+        const Body& Bd = *B_[b];
+        if (!(winding_number(Bd.S[Bd.L].flat, x) > 0.5)) continue;
+        std::size_t j = 0;                                                  // innerste umschliessende Flaeche
+        while (j < Bd.L && !(winding_number(Bd.S[j].flat, x) > 0.5)) ++j;
+        w.body = b; w.sub = j;
+        w.region = j == 0 ? Bd.rbase : Bd.rbase + 1 + static_cast<int>(Bd.sub2in[j]);
+        return w;
+    }
+    return w;
+}
+
 std::vector<int> CurvedTwoPortProblem::locate(const std::vector<Vec3>& pts) const {
     std::vector<int> reg(pts.size(), 0);
     CBEM_OMP(omp parallel for schedule(dynamic, 16))
-    for (long i = 0; i < static_cast<long>(pts.size()); ++i)
-        for (const auto& bp : B_) {
-            const Body& Bd = *bp;
-            if (!(winding_number(Bd.S[Bd.L].flat, pts[i]) > 0.5)) continue;
-            std::size_t j = 0;                                              // innerste umschliessende Flaeche
-            while (j < Bd.L && !(winding_number(Bd.S[j].flat, pts[i]) > 0.5)) ++j;
-            reg[i] = j == 0 ? Bd.rbase : Bd.rbase + 1 + static_cast<int>(Bd.sub2in[j]);
-            break;
-        }
+    for (long i = 0; i < static_cast<long>(pts.size()); ++i) reg[i] = where(pts[i]).region;
     return reg;
 }
 
-std::vector<Multivector> CurvedTwoPortProblem::region_representation(int r, const std::vector<cplx>& h, const std::vector<Vec3>& pts,
-                                                                     const NearFieldOptions& opt) const {
-    if (h.size() != size_) throw std::invalid_argument("CurvedTwoPortProblem::region_representation: Loesungsvektor der Laenge unknowns() erwartet");
+void CurvedTwoPortProblem::region_data(int r, const std::vector<cplx>& h, QuadraticMesh& rm, std::vector<cplx>& w, std::vector<real>& sg) const {
+    if (h.size() != size_) throw std::invalid_argument("CurvedTwoPortProblem: Loesungsvektor der Laenge unknowns() erwartet");
+    if (r == 0) { rm = outer_all_; w = exterior_trace(h); sg.assign(outer_all_.size(), 1.0); return; }
     const Body* Bp = nullptr;
     for (const auto& bp : B_) if (r >= bp->rbase && r <= bp->rbase + static_cast<int>(bp->L_in)) Bp = bp.get();
-    if (!Bp) throw std::invalid_argument("CurvedTwoPortProblem::region_representation: kein inneres Gebiet " + std::to_string(r));
+    if (!Bp) throw std::invalid_argument("CurvedTwoPortProblem: kein Gebiet " + std::to_string(r));
     const Body& Bd = *Bp; const std::size_t N = Bd.N;
     auto part = [&](std::size_t j) { const std::size_t o = Bd.pos(j); return std::vector<cplx>(h.begin() + o, h.begin() + o + 24 * N); };
-    QuadraticMesh rm; std::vector<cplx> w;
     if (r == Bd.rbase) {                                                // Kern: -n, Kernspur J_c X_0
-        rm = Bd.S[0];
+        rm = Bd.S[0]; sg.assign(N, -1.0);
         std::vector<cplx> v; curved_block_apply(Bd.Jc, part(0), v);
         w.resize(v.size()); for (std::size_t i = 0; i < v.size(); ++i) w[i] = -v[i];
-    } else {                                                            // Eingabeschicht i: +n unten (X_lo), -n oben (J_G X_hi)
-        const std::size_t i = static_cast<std::size_t>(r - Bd.rbase - 1), lo = Bd.in_lo[i], hi = Bd.in_hi[i];
-        const Medium& m = Bd.lay[hi - 1].m, &above = hi < Bd.L ? Bd.lay[hi].m : outer_m_;
-        std::vector<std::vector<cplx>> J, P;
-        curved_transmission_blocks(Bd.S[hi], Bd.psi[hi], std::vector<Medium>(N, m), std::vector<Medium>(N, above), J, P);
-        std::vector<cplx> top; curved_block_apply(J, part(hi), top);
-        const std::vector<cplx> bot = part(lo);
-        rm = merge_quadratic({Bd.S[lo], Bd.S[hi]});
-        w.resize(48 * N);
-        for (std::size_t k = 0; k < 24 * N; ++k) { w[k] = bot[k]; w[24 * N + k] = -top[k]; }
+        return;
     }
+    // Eingabeschicht i: +n unten (X_lo), -n oben (J_G X_hi, Medium darueber -> Schicht)
+    const std::size_t i = static_cast<std::size_t>(r - Bd.rbase - 1), lo = Bd.in_lo[i], hi = Bd.in_hi[i];
+    const Medium& m = Bd.lay[hi - 1].m, &above = hi < Bd.L ? Bd.lay[hi].m : outer_m_;
+    std::vector<std::vector<cplx>> J, P;
+    curved_transmission_blocks(Bd.S[hi], Bd.psi[hi], std::vector<Medium>(N, m), std::vector<Medium>(N, above), J, P);
+    std::vector<cplx> top; curved_block_apply(J, part(hi), top);
+    const std::vector<cplx> bot = part(lo);
+    rm = merge_quadratic({Bd.S[lo], Bd.S[hi]});
+    w.resize(48 * N); sg.assign(2 * N, 1.0);
+    for (std::size_t k = 0; k < 24 * N; ++k) { w[k] = bot[k]; w[24 * N + k] = -top[k]; }
+    for (std::size_t t = N; t < 2 * N; ++t) sg[t] = -1.0;
+}
+
+std::vector<Multivector> CurvedTwoPortProblem::rep_field(const QuadraticMesh& rm, const std::vector<cplx>& w, const Medium& md, const std::vector<Vec3>& pts,
+                                                         const NearFieldOptions& opt) const {
     const bool useH = pts.size() >= opt.hmatrix_min_points;
     auto field = [&](const std::vector<cplx>& hh, cplx kk) {
         return useH ? scattered_field_curved_hmatrix(rm, hh, kk, pts, opt.eps) : scattered_field_curved(rm, hh, kk, pts);
     };
-    const Medium& md = region_medium_[static_cast<std::size_t>(r)];
     if (std::abs(md.chi) == 0) return field(w, md.k(omega_));
     std::vector<Multivector> F(pts.size());                             // chiral: je Helizitaet mit k_pm
-    for (int sg : {+1, -1}) {
-        const auto pf = field(helicity_part(w, sg), md.k(omega_, sg));
-        const Multivector Pp = Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * sg));
+    for (int s : {+1, -1}) {
+        const auto pf = field(helicity_part(w, s), md.k(omega_, s));
+        const Multivector Pp = Multivector::blade(0, 0.5) + Multivector::blade(7, cplx(0, 0.5 * s));
         for (std::size_t i = 0; i < pts.size(); ++i) F[i] = F[i] + Pp * pf[i];
     }
     return F;
 }
 
-std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
-                                                             const std::vector<Vec3>& pts, const NearFieldOptions& opt, std::vector<int>* region) const {
+std::vector<Multivector> CurvedTwoPortProblem::region_representation(int r, const std::vector<cplx>& h, const std::vector<Vec3>& pts,
+                                                                     const NearFieldOptions& opt) const {
+    if (r <= 0 || r >= regions()) throw std::invalid_argument("CurvedTwoPortProblem::region_representation: kein inneres Gebiet " + std::to_string(r));
+    QuadraticMesh rm; std::vector<cplx> w; std::vector<real> sg;
+    region_data(r, h, rm, w, sg);
+    return rep_field(rm, w, region_medium_[static_cast<std::size_t>(r)], pts, opt);
+}
+
+std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field_impl(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                                                  int src, const std::vector<cplx>* fsrc, const std::vector<Vec3>& pts,
+                                                                  const NearFieldOptions& opt, std::vector<int>* region) const {
     if (h.size() != size_ || be.size() != 24 * Ntot_)
         throw std::invalid_argument("CurvedTwoPortProblem::near_field: Loesungsvektor (unknowns()) und Spur auf exterior_mesh() erwartet");
     const std::vector<int> reg = locate(pts);
@@ -560,13 +581,24 @@ std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field(const std::vector<c
         for (std::size_t i = 0; i < pts.size(); ++i) if (reg[i] == r) idx.push_back(i);
         if (idx.empty()) continue;
         std::vector<Vec3> x(idx.size()); for (std::size_t j = 0; j < idx.size(); ++j) x[j] = pts[idx[j]];
-        if (r == 0) {
-            const auto f = exterior_near_field_curved(outer_all_, exterior_trace(h), be, outer_m_, omega_, inc, x, opt);
+        if (r == 0) {                                                    // Aussenraum: einfallendes Feld nur, wenn die Quelle aussen liegt
+            const auto f = src == 0 ? exterior_near_field_curved(outer_all_, exterior_trace(h), be, outer_m_, omega_, inc, x, opt)
+                                    : exterior_near_field_curved(outer_all_, exterior_trace(h), std::vector<cplx>(be.size()), outer_m_, omega_,
+                                                                 ZeroField(), x, opt);
             for (std::size_t j = 0; j < idx.size(); ++j) { out[idx[j]].E = f[j].E; out[idx[j]].H = f[j].H; }
             continue;
         }
-        const auto F = region_representation(r, h, x, opt);
-        for (std::size_t j = 0; j < idx.size(); ++j) field_from_multivector(F[j], region_medium_[static_cast<std::size_t>(r)], out[idx[j]].E, out[idx[j]].H);
+        QuadraticMesh rm; std::vector<cplx> w; std::vector<real> sg;
+        region_data(r, h, rm, w, sg);
+        if (r == src && fsrc)                                            // Quellgebiet: Darstellung des quellfreien Anteils
+            for (std::size_t t = 0; t < sg.size(); ++t) for (int q = 0; q < 24; ++q) w[24 * t + q] -= sg[t] * (*fsrc)[24 * t + q];
+        const Medium& md = region_medium_[static_cast<std::size_t>(r)];
+        const auto F = rep_field(rm, w, md, x, opt);
+        for (std::size_t j = 0; j < idx.size(); ++j) {
+            NearFieldPoint& o = out[idx[j]];
+            field_from_multivector(F[j], md, o.E, o.H);
+            if (r == src) { CVec3 Ei, Hi; inc.eval(x[j], Ei, Hi); for (int a = 0; a < 3; ++a) { o.E[a] += Ei[a]; o.H[a] += Hi[a]; } }
+        }
     }
     const real p2 = inc.reference_E2(), C0 = inc.reference_C();
     for (NearFieldPoint& o : out) {
@@ -578,11 +610,89 @@ std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field(const std::vector<c
     return out;
 }
 
+std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                                             const std::vector<Vec3>& pts, const NearFieldOptions& opt, std::vector<int>* region) const {
+    return near_field_impl(h, be, inc, 0, nullptr, pts, opt, region);
+}
+
 std::vector<NearFieldPoint> CurvedTwoPortProblem::near_field(const std::vector<cplx>& h, const Vec3& d0, const CVec3& p, const std::vector<Vec3>& pts,
                                                              const NearFieldOptions& opt, std::vector<int>* region) const {
     const Vec3 d = d0 / norm(d0);
     const std::vector<cplx> be = project_plane_wave_curved(outer_all_, plane_wave_incidence(outer_m_, omega_, d, p).k, outer_m_.eps, d, p);
     return near_field(h, be, PlaneWaveField(outer_m_, omega_, d, p), pts, opt, region);
+}
+
+// --- Dipole (v0.78) ---------------------------------------------------------------------------------------------------------------
+CurvedTwoPortProblem::Where CurvedTwoPortProblem::dipole_where(const Vec3& r0) const {
+    const Where wh = where(r0);
+    if (wh.region != 0 && wh.sub != 0)
+        throw std::invalid_argument("CurvedTwoPortProblem: Dipol in einer Schicht wird nicht unterstuetzt (die Zweitor-Zeile wendet tanh(d B_G / 2) "
+                                    "auf die am Dipol spitzen Spuren an; Fehler bis 55 %); exakte Formulierung CurvedLayeredScatteringProblem verwenden");
+    return wh;
+}
+
+std::vector<cplx> CurvedTwoPortProblem::dipole_rhs(const Vec3& r0, const CVec3& p, const CVec3& md, int* region) const {
+    const Where wh = dipole_where(r0);
+    const Medium& m = region_medium_[static_cast<std::size_t>(wh.region)];
+    const DipoleField F(m, omega_, r0, p, md);
+    std::vector<cplx> b(size_, cplx(0));
+    if (region) *region = wh.region;
+    if (wh.region == 0) {                                                // aussen: Spur auf den Aussenflaechen (Zeile I)
+        const auto f = project_point_source_curved(outer_all_, F, m, r0);
+        std::copy(f.begin(), f.end(), b.begin());
+        return b;
+    }
+    const Body& Bd = *B_[wh.body];                                       // Kern: 1/2 (1 - E_1) f = f, Zeile I erhaelt T_{0->L} f
+    const auto f = project_point_source_curved(Bd.S[0], F, m, r0);
+    std::vector<cplx> Tf; apply_transfer(Bd.T0L, f, Tf);
+    std::copy(Tf.begin(), Tf.end(), b.begin() + Bd.offXL);
+    return b;
+}
+
+LayeredResult CurvedTwoPortProblem::solve_full(const std::vector<cplx>& b, const SolveOptions& o) const {
+    if (b.size() != size_) throw std::invalid_argument("CurvedTwoPortProblem::solve_full: rechte Seite der Laenge unknowns() erwartet");
+    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { apply(x, y); };
+    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { precondition(x, y); };
+    LayeredResult r; GmresResult g = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
+    r.iterations = g.iterations; r.residual = g.rel_residual;
+    return r;
+}
+
+LayeredResult CurvedTwoPortProblem::solve_dipole(const Vec3& r0, const CVec3& p, const CVec3& md, const SolveOptions& o) const {
+    return solve_full(dipole_rhs(r0, p, md), o);
+}
+
+DipoleRates CurvedTwoPortProblem::dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) const {
+    const int src = dipole_where(r0).region;
+    const Medium& m = region_medium_[static_cast<std::size_t>(src)];
+    QuadraticMesh rm; std::vector<cplx> w; std::vector<real> sg;
+    region_data(src, h, rm, w, sg);
+    const auto f = project_point_source_curved(rm, DipoleField(m, omega_, r0, p, md), m, r0);
+    for (std::size_t t = 0; t < sg.size(); ++t) for (int q = 0; q < 24; ++q) w[24 * t + q] -= sg[t] * f[24 * t + q];
+    const Multivector Fs = rep_field(rm, w, m, {r0}, NearFieldOptions{})[0];   // Streufeld am Dipolort
+    std::vector<cplx> he = exterior_trace(h);
+    if (src == 0) for (std::size_t i = 0; i < he.size(); ++i) he[i] -= f[i];
+    DipoleRates R = curved_dipole_rates(Fs, m, src == 0, outer_all_, he, outer_m_, omega_, r0, p, md, ntheta);
+    // Abstand zum Rand des Quellgebiets; zu nah schon unter einer mittleren Elementgroesse: Die Spur dieser Flaeche geht durch
+    // tanh(d B_G / 2), und am Dipol spitze Spuren gibt B_G nicht wieder (Dipol 0,1 vor der Aussenflaeche, h etwa 0,2: gesamt
+    // +79 % statt +10 % der exakten Formulierung; bei 0,25 Abstand +0,7 % wie diese)
+    real hm = 0; for (real x : rm.flat.hmax) hm += x; hm /= std::max<std::size_t>(1, rm.flat.hmax.size());
+    R.distance = distance_to_surface(rm.flat, {r0}, 10 * hm)[0];
+    R.too_close = R.distance < hm;
+    return R;
+}
+
+std::vector<NearFieldPoint> CurvedTwoPortProblem::dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                                                    const std::vector<Vec3>& pts, const NearFieldOptions& opt,
+                                                                    std::vector<int>* region) const {
+    const int src = dipole_where(r0).region;
+    const Medium& m = region_medium_[static_cast<std::size_t>(src)];
+    const DipoleField F(m, omega_, r0, p, md);
+    if (src == 0) return near_field_impl(h, project_point_source_curved(outer_all_, F, m, r0), F, 0, nullptr, pts, opt, region);
+    QuadraticMesh rm; std::vector<cplx> w; std::vector<real> sg;
+    region_data(src, h, rm, w, sg);
+    const auto f = project_point_source_curved(rm, F, m, r0);
+    return near_field_impl(h, std::vector<cplx>(24 * Ntot_), F, src, &f, pts, opt, region);
 }
 
 double CurvedTwoPortProblem::hmatrix_bytes() const { double b = 0; for (auto& h : hms_) b += h->stats().bytes(); return b; }

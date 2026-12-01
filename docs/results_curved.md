@@ -1554,8 +1554,8 @@ der Zeitvergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05
 fremde Last (der Linux-Rechner ist ein Mehrbenutzer-Rechner).
 
 Python: `CurvedTwoPortProblem`, `CurvedTwoPortBody` (`docs/python.md`). Die Außenspur (`exterior_trace`) arbeitet mit
-`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht seit v0.77, Dipole und Kräfte mit Quellen in
-der Schicht gibt es im Zweitor noch nicht.
+`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit
+v0.78; Dipole in der Schicht lehnt das Zweitor ab (Abschnitt v0.78).
 
 ## Felder in Kern und Schichten des Zweitors (v0.77)
 
@@ -1588,3 +1588,45 @@ eines Goldkerns mit Glasschale stetig (≤ 3·10⁻⁹).
 In der Schale konvergiert das Feld mit dem Netz (Faktor 3,9 von 320 auf 720 Elemente); bei 720 Elementen liegt das Zweitor um
 etwa 0,1 % neben der exakten Formulierung, wie sein Fehler in σ_ext (d = 0,2: +0,06 %). In dünnen Schichten (d ≪ h) ist
 fast jeder Punkt `too_close`: Die Darstellung braucht Abstand der Größenordnung h von beiden Flächen.
+
+## Dipole im Zweitor (v0.78)
+
+Wie in der exakten Formulierung (v0.67) ist das Feld im Quellgebiet das freie Dipolfeld im Medium des Gebiets plus ein
+quellfreies Feld. Liegt der Dipol außen, ist die rechte Seite seine Spur auf den Außenflächen (Zeile I, wie bei der ebenen
+Welle); liegt er im Kern, lässt ½(1 − E₁) den Dipolanteil unverändert, und Zeile I erhält T_{0→L} f mit der Dipolspur f auf Γ₀.
+In beiden Fällen gehen die Dipolspuren nur über die Integraloperatoren E₁, E₂ ein. Die Raten berechnet die aus
+`CurvedLayeredScatteringProblem::dipole_rates` herausgelöste Funktion `curved_dipole_rates` (gesamt aus dem Streufeld am
+Dipolort, strahlend aus dem Fernfeld, je Helizität und g_lum); die exakte Formulierung rechnet damit bitgleich wie vorher
+(Dipol außen und in der Schale, achiraler und chiraler Außenraum).
+
+**Dipol in einer Schicht – abgelehnt.** Der naheliegende Weg ist die Zweitor-Zeile für den quellfreien Anteil: rechte Seite
+(f_oben − f_unten) − tanh(dB_G/2)(f_oben + f_unten). Gemessen (Goldkern mit Wasserschale 1–1,4, Dipol bei 1,3, also 0,1 unter der
+Außenfläche; die Schale aus Außenmedium erlaubt den Vergleich mit Mie der Goldkugel; 2 × 720 Elemente):
+
+| | Zweitor | exakte Formulierung (v0.67) |
+|---|---:|---:|
+| radial gesamt / strahlend | −5,2 % / +3,0 % | +0,45 % / +0,10 % |
+| tangential gesamt / strahlend | +55 % / −15 % | +4,3 % / −0,70 % |
+
+Liegt der Dipol auf oder nahe einer Zwischenfläche der Unterteilung (80 Elemente), sind die Raten unbrauchbar (gesamt −1 292).
+Ursache: Die Spuren an beiden Schichtflächen – die Dipolspuren wie die gesuchten Gesamtspuren – sind am Dipol auf der Skala
+seines Abstands spitz, und die Zweitor-Zeile wendet den Differentialoperator B_G (in Koeffizienten O(h)) darauf an. Die exakte
+Formulierung braucht dort nur Integraloperatoren, die glätten. `dipole_rhs`, `dipole_rates` und `dipole_near_field` werfen für
+Dipole in einer Schicht `std::invalid_argument` mit Verweis auf `CurvedLayeredScatteringProblem`.
+
+Aus demselben Grund muss ein Dipol außen bzw. im Kern etwa eine Elementgröße von der Außen- bzw. Kernfläche entfernt sein,
+deren Gesamtspur ebenfalls durch B_G geht; `dipole_rates` setzt `too_close` im Zweitor deshalb schon unter der mittleren
+Elementgröße (sonst unter 2 % davon).
+
+**Prüfung** (`test_curved_twoport` (10), Wasser außen, ωa = 0,5, 2 × 720 Elemente):
+
+| Fall | Zweitor | exakte Formulierung |
+|---|---:|---:|
+| Dipol außen bei 1,3 vor Gold mit Wasserschicht bis 1,05, radial gesamt / strahlend | +0,69 % / −0,035 % | +0,38 % / −0,031 % |
+| dasselbe tangential | +3,4 % / +0,005 % | +3,9 % / +0,009 % |
+| Dipol bei 1,15 (0,1 vor der Außenfläche), radial / tangential gesamt | +79 % / −78 % | +10 % / +47 % |
+| verlustfreier Kern (ε = 4) mit Glasschale, Dipol im Kern: nicht strahlend / gesamt | ≤ 8·10⁻⁵ | 5·10⁻⁵ |
+| Reziprozität Kern – außen | 5,7·10⁻⁵ | (Schale – Kern 2,1·10⁻³) |
+
+Bei 320 Elementen liegt der Dipol außen radial bei +2,4 %, tangential bei +8,0 % (exakte Formulierung tangential +21 %).
+Mie-Werte bei r₀ = 1,15 mit `tools/mie_dipole.py: rates_mp` (die Reihe in doppelter Genauigkeit läuft dort über; braucht mpmath).

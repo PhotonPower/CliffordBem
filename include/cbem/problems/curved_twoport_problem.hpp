@@ -49,6 +49,7 @@
 #include "cbem/problems/layered_problem.hpp"
 #include "cbem/problems/twoport_layer_problem.hpp"
 #include "cbem/sources/curved_near_field.hpp"
+#include "cbem/sources/dipole.hpp"
 #include "cbem/sources/incident_field.hpp"
 
 namespace cbem {
@@ -108,6 +109,26 @@ public:
                                            std::vector<int>* region = nullptr) const;
     std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const Vec3& d, const CVec3& p, const std::vector<Vec3>& pts,
                                            const NearFieldOptions& opt = curved_near_field_options(), std::vector<int>* region = nullptr) const;
+    // Dipole (v0.78): elektrisch p, optional magnetisch md (dipole_field, chiral chiral_dipole_field) im Aussenraum oder im Kern.
+    // Gesamtfeld im Quellgebiet = freies Dipolfeld (Medium des Gebiets) + quellfreies Feld. Aussen: Dipolspur auf den
+    // Aussenflaechen (Zeile I); Kern: 1/2 (1 - E_1) f = f, Zeile I erhaelt T_{0->L} f. Die Dipolspuren gehen nur ueber die
+    // Integraloperatoren E_1, E_2 ein. Raten wie CurvedLayeredScatteringProblem (curved_dipole_rates): gesamt aus dem Streufeld am
+    // Dipolort (Darstellung des Quellgebiets aus Spuren minus Dipolspuren), strahlend aus dem Fernfeld.
+    // Dipole in einer Schicht werden abgelehnt (std::invalid_argument): Die Zweitor-Zeile wendet tanh(d B_G / 2) auf die Spuren an
+    // beiden Schichtflaechen an, und die sind am Dipol spitz; der Differentialoperator B_G (in Koeffizienten O(h)) gibt Anteile feiner
+    // als das Netz falsch wieder. Gemessen (neutrale Wasserschale 1 ... 1,4 um Gold, Dipol bei 1,3, 2 x 720): radial gesamt -5,2 %,
+    // strahlend +3,0 %, tangential +55 % / -15 % gegen Mie (exakte Formulierung +0,45 % / +0,1 %, +4,3 % / -0,7 %). Aus demselben Grund
+    // muss ein Dipol aussen bzw. im Kern mindestens etwa eine Elementgroesse von der Aussen- bzw. Kernflaeche entfernt sein (deren
+    // Gesamtspur geht ebenfalls durch B_G): Goldkern mit Wasserschicht bis 1,05, 720 Elemente (h etwa 0,2), Dipol bei 1,3 radial
+    // +0,69 % (exakt +0,38 %), bei 1,15 +79 % (exakt +10 %). dipole_rates setzt too_close deshalb schon unter der mittleren
+    // Elementgroesse (bei den anderen Klassen unter 2 % davon).
+    std::vector<cplx> dipole_rhs(const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int* region = nullptr) const;
+    LayeredResult solve_dipole(const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, const SolveOptions& o = {}) const;
+    LayeredResult solve_full(const std::vector<cplx>& b, const SolveOptions& o = {}) const;    // beliebige rechte Seite (unknowns())
+    DipoleRates dipole_rates(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 40) const;
+    std::vector<NearFieldPoint> dipole_near_field(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                                  const std::vector<Vec3>& pts, const NearFieldOptions& opt = curved_near_field_options(),
+                                                  std::vector<int>* region = nullptr) const;
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     void precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     std::size_t size() const { return size_; }
@@ -140,6 +161,15 @@ private:
         std::size_t pos(std::size_t j) const { return j == L ? offXL : j == 0 ? offV : offInt[j - 1]; }
         std::size_t row(std::size_t l) const { return l == 0 ? offXL : l == 1 ? offV : offInt[l - 2]; }
     };
+    struct Where { int region = 0; std::size_t body = 0, sub = 0; };   // sub: 0 Kern, j Teilschicht j
+    Where where(const Vec3& x) const;
+    Where dipole_where(const Vec3& r0) const;                           // wirft bei Dipol in einer Schicht
+    void region_data(int r, const std::vector<cplx>& h, QuadraticMesh& rm, std::vector<cplx>& w, std::vector<real>& sg) const;
+    std::vector<Multivector> rep_field(const QuadraticMesh& rm, const std::vector<cplx>& w, const Medium& md, const std::vector<Vec3>& pts,
+                                       const NearFieldOptions& opt) const;
+    std::vector<NearFieldPoint> near_field_impl(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc, int src,
+                                                const std::vector<cplx>* fsrc, const std::vector<Vec3>& pts, const NearFieldOptions& opt,
+                                                std::vector<int>* region) const;
     void build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np);
     void setup_body(Body& Bd);
     void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const;
