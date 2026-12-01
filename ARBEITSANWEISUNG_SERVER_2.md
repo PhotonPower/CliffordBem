@@ -33,7 +33,7 @@ Deine Arbeit, in dieser Reihenfolge:
 |---|---|---|
 | A | Stand mit `main` abgleichen, bauen, volle Suite | alle Tests grün oder Fehler mit Ursache |
 | B | Die drei bekannten Fehlschläge in `test_curved_layered` klären (Abschnitt 4) | Ursache, Behebung oder ehrlicher Befund |
-| C | Bericht an den Nutzer, PR #5 aktualisieren | Bericht, PR-Kommentar |
+| C | Bericht an den Nutzer, PR #5 kommentieren, **mergen, wenn grün** (Abschnitt 5) | Bericht, PR-Kommentar, Merge-Commit |
 
 **Keine Laufzeiten messen.** Der Server ist ein Mehrbenutzer-Rechner; Zeiten dort sind nicht aussagekräftig (Entscheidung des
 Nutzers). Zahlen in Berichten sind Genauigkeiten, Iterationen und Operationszahlen.
@@ -44,7 +44,8 @@ Nutzers). Zahlen in Berichten sind Genauigkeiten, Iterationen und Operationszahl
 
 1. **Branch:** Arbeite direkt auf `v0.76-zweitor-gekruemmt` (dem Branch von PR #5). Neue Commits ja, History umschreiben nein
    (kein `--force`, kein `rebase` gepushter Commits). Nichts auf `main`.
-2. **Nicht mergen.** Über PR #5 entscheidet der Nutzer. Schreibe dein Ergebnis als Kommentar in PR #5 (`gh pr comment 5`).
+2. **Mergen nur, wenn grün** (Bedingungen in Abschnitt 5). Schreibe dein Ergebnis in jedem Fall als Kommentar in PR #5
+   (`gh pr comment 5`).
 3. Ist der erste Auftrag schon abgeschlossen und sein PR in `main` gemergt, übernimm `main` mit `git merge origin/main` in
    diesen Branch (keine Umschreibung) und löse Konflikte. Konflikte sind vor allem in `CHANGELOG.md`, `CLAUDE.md`,
    `README.md`, `docs/results_curved.md` zu erwarten: beide Seiten behalten, Versionen absteigend ordnen. Läuft der erste
@@ -180,4 +181,19 @@ Vorgehen:
 2. Dieselben Punkte kurz an den Nutzer.
 3. Bei Änderungen an der Python-Anbindung die Stubs neu erzeugen (`tools/make_stubs.py`) und mit committen.
 
-Nicht mergen. Keine Laufzeiten.
+**Mergen, wenn grün.** Der Nutzer hat den Merge von PR #5 freigegeben, aber nur unter allen diesen Bedingungen:
+
+1. Die volle Suite auf Linux ist grün: `OMP_NUM_THREADS=1 ctest --test-dir build --output-on-failure` meldet
+   „100% tests passed“ (32 von 32), auf dem letzten Commit des Branches, frisch gebaut (nach einem etwaigen Merge von `main`).
+2. `tools/make_stubs.py --check` meldet „Stub-Datei aktuell“.
+3. Jede geänderte Grenze ist begründet (Ursache verstanden, Messwerte im Testkommentar und im PR). Eine Grenze, die nur
+   gelockert wurde, damit der Test besteht, zählt **nicht** als grün. Das gilt besonders für 4.3: Bleibt die Ursache der
+   Impulsbilanz in der Schale offen und schlägt der Testteil deshalb fehl, ist die Suite nicht grün.
+4. Kein echter Fehler ist offen.
+5. Der PR ist mergebar (`gh pr view 5 --json mergeable` ergibt `MERGEABLE`).
+
+Dann `gh pr merge 5 --merge` (nicht `--squash`, nicht `--rebase`: die Versions-Commits bleiben einzeln) und mit
+`git fetch && git log --oneline -3 origin/main` prüfen, dass der Merge-Commit auf `main` liegt. Fehlt auch nur eine
+Bedingung: nicht mergen, im PR-Kommentar und im Bericht schreiben, welche und warum.
+
+Keine Laufzeiten.
