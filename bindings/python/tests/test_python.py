@@ -667,6 +667,28 @@ def test_curved_elements():
     assert np.abs(nh["E"] - nd["E"]).max() < 2e-6 * np.abs(nd["E"]).max()
 
 
+def test_curved_spectrum_static():
+    """Statische Nahanteile (v0.81): Spektrum mit einmal gerechneten Anteilen gleich der Rechnung je Wellenlaenge, gegen die
+    direkte Nahquadratur auf 1e-6, falsches Netz abgelehnt."""
+    q = cb.quadratic_icosphere(3)
+    water = cb.Medium(eps=1.7689)
+    so = cb.SolveOptions(tol=1e-10)
+    st = cb.curved_near_static(q)
+    assert st.elements == len(q) and st.pairs > len(q) and not st.with_a4 and st.seconds >= 0
+    off = cb.CurvedNearParams()
+    off.static_split = False
+    assert cb.CurvedNearParams().static_split
+    for om, eps in ((0.45, -12 + 1.2j), (0.55, -10 + 1.2j)):
+        gold = cb.Medium(eps=eps)
+        a = cb.CurvedScatteringProblem(q, gold, om, outer=water, near_static=st).solve_plane_wave(Z, X, so).sigma_ext
+        P = cb.CurvedScatteringProblem(q, gold, om, outer=water)
+        b = P.solve_plane_wave(Z, X, so).sigma_ext
+        c = cb.CurvedScatteringProblem(q, gold, om, outer=water, near=off).solve_plane_wave(Z, X, so).sigma_ext
+        assert abs(a / b - 1) < 1e-10 and abs(b / c - 1) < 3e-6, (a / b - 1, b / c - 1)      # 180 Elemente: 1,2e-6
+        assert P.near_static is not None and P.near_static.pairs == st.pairs
+    assert raises(ValueError, cb.CurvedScatteringProblem, cb.quadratic_icosphere(2), cb.Medium(eps=2.25), 0.5, near_static=st)
+
+
 def test_curved_layered():
     """Geschichtete Koerper auf gekruemmten Elementen (v0.62): ohne Schicht wie CurvedScatteringProblem, Goldkern mit
     Glasschale gegen Aden-Kerker (grobes Netz), Parallelflaeche, Geometrie und Fehlerbehandlung."""

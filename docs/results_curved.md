@@ -1737,3 +1737,60 @@ Bei Metallen braucht der Calderón-Vorkonditionierer fast doppelt so viele Itera
 Kosten je Iteration in keinem Fall ein Gewinn. Die Lösungen stimmen überein (σ auf 3·10⁻¹¹). Der negative Eigenwert folgt aus
 Re ε < 0 selbst (bei ε = −1 entartete das Symbol, die quasistatische Flächenplasmonresonanz); keine Umordnung der Faktoren
 beseitigt ihn. Für T₁ bleibt der lokale Vorkonditionierer; der Punkt ist aus den offenen Aufgaben gestrichen.
+
+## Statische Nahanteile (v0.81)
+
+Bei Spektren wird je Wellenlänge alles neu aufgebaut, und bei gekrümmten Elementen kostet die Nahquadratur (Sauter-Schwab,
+adaptive Teilung, Singularitätssubtraktion) den größten Teil: bei 320 Elementen 79 % des Aufbaus (Mac, Gold in Wasser), bei
+720 Elementen 56 %. Ihr Aufwand steckt in der Geometrie (Teilung, Fußpunkte, Punkte), nicht im Kern – trotzdem wurde sie je
+Wellenzahl und je Operator (innen und außen) neu gerechnet.
+
+**Zerlegung.** Mit den Reihen s = −(1/4π) Σ_{n≥0} (ik)^{n+1} r^{n−1}/n! und v = −(1/4π) Σ_{n≥2} (n−1)(ik)^n r^{n−3}/n! des Kerns
+Φ_k n = s n + v z·n + v z∧n gilt exakt
+
+  Φ_k n = A₀ − ik A₁ + k² A₂ − (ik)³/2 · A₃ + R_k,
+
+mit den reellen, von k unabhängigen Anteilen A₀ (v = 1/(4πr³)), A₁ (s = 1/(4πr)), A₂ (v = 1/(8πr)), A₃ (s = r/(4π)) und dem Rest
+R_k aus den übrigen Reihengliedern (Konstanten und r², r³, …; für |k|r < 0,5 als Reihe ohne Auslöschung). Die Anteile tragen alle
+Singularitäten und den Knick |x − y|; R_k ist glatt bis auf Terme der Ordnung k⁴ r z. A₀ … A₃ werden je Netz mit der vollen
+Nahquadratur gerechnet, je Wellenzahl kommt nur R_k mit der Fernregel 7 × 7 dazu.
+
+- **Ein Durchlauf:** Alle Rechenschritte der Nahquadratur sind reell-linear (reelle Gewichte, Geometrie, Basis). Der komplexe
+  Kern s = 1/(4πr) + i r/(4π), v = 1/(4πr³) + i/(8πr) liefert daher in einem Durchlauf A₀ und A₁ im Realteil, A₂ und A₃ im
+  Imaginärteil; Skalar- (A₁, A₃) und Vektoranteile (A₀, A₂) landen in getrennten Komponenten. Die Singularitätssubtraktion nimmt
+  die Realteile (z/r³ analytisch und am Tangentialdreieck, 1/r analytisch), der Selbstterm zerlegt wie bisher nur z/r³.
+  Fünf getrennte Durchläufe kosteten 1,25 s, der gepackte 0,26 s – weniger als eine direkte Nahrechnung (0,31–0,39 s).
+- **Speicher:** gepackt in einfacher Genauigkeit, 504 B je Nahpaar (die Nahblöcke eines Operators: 1 008 B).
+- **A₄** (v = r/(4π), Glied k⁴ r) bleibt im Rest: gespeichert kaum genauer (k = 3, 320 Elemente: 2,8·10⁻⁶ statt 4,4·10⁻⁶) bei
+  doppeltem Aufwand. Ohne A₃ (nur A₀ … A₂) lag der Fehler benachbarter Paare bei 1·10⁻⁴ (Gold) bis 6·10⁻⁴ (k = 3), wie k³: Den
+  Knick k³|x − y| des Rests löst die Fernregel an zusammenstoßenden Elementen nicht auf.
+
+**Genauigkeit** (Nahblöcke gegen die direkte Rechnung, größte relative Abweichung je Block):
+
+| k | 320 Elemente | 720 Elemente |
+|---|---:|---:|
+| 0,5 | 4,8·10⁻⁸ | 4,6·10⁻⁸ |
+| 0,5·√(−11 + 1,2i) (im Gold) | 1,1·10⁻⁶ | 1,6·10⁻⁷ |
+| 1,5 | 4,5·10⁻⁷ | 1,0·10⁻⁷ |
+| 3 | 6,5·10⁻⁶ | 1,3·10⁻⁶ |
+
+Das liegt bei der Genauigkeit der Nahquadratur selbst (0,6–2,6·10⁻⁶) und fällt mit dem Netz. σ_ext der Goldkugel in Wasser
+ändert sich um 1,6·10⁻⁷ (320) bzw. 2·10⁻⁸ (720), zwei Goldkugeln um 5·10⁻⁷, die Kugel gegen Mie unverändert (−0,0068 %).
+
+**Aufbau** (Goldkugel in Wasser, sechs Wellenlängen, ε zwischen −13 und −9; Mac, 4 Threads, ein Lauf, grob):
+
+| | 320 Elemente | 720 Elemente |
+|---|---:|---:|
+| direkt (bis v0.80) | 6,5 s (Nahpaare 5,1 s) | 18,9 s (10,6 s) |
+| statisch, je Wellenlänge neu (Voreinstellung) | 3,3 s (−49 %) | 13,1 s (−31 %) |
+| Spektrum: Anteile einmal gerechnet, weitergegeben | 2,0 s (−70 %) | 10,3 s (−46 %) |
+
+Je Operator und Wellenzahl kostet die Kombination 0,01–0,06 s statt 0,3–0,75 s. Der Rest des Aufbaus sind die H-Matrizen. Die
+Voreinstellung lohnt schon für eine einzelne Wellenlänge (ein reeller Durchlauf statt zweier komplexer, Innen- und
+Außenoperator teilen ihn); `CurvedNearParams.static_split = False` rechnet wie bis v0.80.
+
+**Benutzung für Spektren:** `st = curved_near_static(mesh)` (gleiche `EntryParams`/`CurvedNearParams` wie die Probleme) oder
+`P.near_static()` einer früheren Wellenlänge an `CurvedScatteringProblem(..., near_static=st)` übergeben; mehrere Körper
+nehmen ihre Teile daraus (`curved_near_static_part`). Ein fremdes Netz (Elementzahl, Prüfsumme der Knoten) oder andere
+Quadraturparameter werden abgelehnt. Geschichtete Körper und das Zweitor nutzen die Zerlegung je Operator (Voreinstellung),
+geben die Anteile aber noch nicht über Wellenlängen weiter.

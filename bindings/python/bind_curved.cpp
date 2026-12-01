@@ -107,7 +107,23 @@ Tangentialdreieck, Gauss 5 x 5 an den Blaettern (outer_rule = correction_rule = 
                "duenne Schichten (v0.62): Randabstand fuer Teilstuecke auf einer Seite der Flaeche, Abstaende zur gekruemmten Flaeche")
         .field("polar_radial", &CurvedNearParams::polar_radial, "Korrektur in Polarkoordinaten (v0.63): Gauss-Punkte radial (0 = adaptiv)")
         .field("polar_angular", &CurvedNearParams::polar_angular, "Korrektur in Polarkoordinaten: Gauss-Punkte entlang der Kanten")
-        .field("polar_below", &CurvedNearParams::polar_below, "polar nur fuer Punkte naeher als polar_below * h_max am Element");
+        .field("polar_below", &CurvedNearParams::polar_below, "polar nur fuer Punkte naeher als polar_below * h_max am Element")
+        .field("static_split", &CurvedNearParams::static_split,
+               "Nahpaare aus statischen Anteilen und glattem Rest (v0.81; False: direkt wie bis v0.80)");
+
+    py::class_<CurvedNearStatic, std::shared_ptr<CurvedNearStatic>>(m, "CurvedNearStatic", R"doc(
+Statische (von k unabhaengige) Nahanteile eines quadratischen Netzes (v0.81): je Nahpaar A_0 ... A_3 aus
+Phi_k n = A_0 - ik A_1 + k^2 A_2 - (ik)^3/2 A_3 + glatter Rest. Einmal je Netz gerechnet; fuer ein Spektrum an
+CurvedScatteringProblem(..., near_static=...) uebergeben (gleiche EntryParams/CurvedNearParams).
+)doc")
+        .def_property_readonly("elements", [](const CurvedNearStatic& s) { return s.elements; })
+        .def_property_readonly("pairs", &CurvedNearStatic::pairs)
+        .def_property_readonly("seconds", [](const CurvedNearStatic& s) { return s.seconds; })
+        .def_property_readonly("with_a4", &CurvedNearStatic::with_a4);
+    m.def("curved_near_static", [](const QuadraticMesh& q, const EntryParams& ep, const CurvedNearParams& np, bool a4) {
+              return std::const_pointer_cast<CurvedNearStatic>(nogil([&] { return curved_near_static(q, ep, np, a4); }));
+          }, "mesh"_a, "entries"_a = EntryParams{}, "near"_a = CurvedNearParams{}, "with_a4"_a = false,
+          "statische Nahanteile eines Netzes (v0.81); fuer Spektren einmal rechnen und an CurvedScatteringProblem uebergeben");
 
     py::class_<CurvedKernelEntries>(m, "CurvedKernelEntries", "Eintraege gekruemmter Elemente: je Elementpaar (3, 3, 7), Komponenten [1, e1, e2, e3, e12, e13, e23]")
         .def(py::init<const QuadraticMesh&, cplx, EntryParams, CurvedNearParams>(), "mesh"_a, "k"_a, "params"_a = EntryParams{},
@@ -247,20 +263,20 @@ mehrere Koerper (auch chiral), achirales Aussenmedium. Kugel mit 320 Elementen: 
 konstant: 5,7 % bei Glas, 7,3 % bei Gold); Konvergenz etwa O(h^4) (docs/results_curved.md).
 )doc")
         .def(py::init([](const std::vector<QuadraticMesh>& bodies, const std::vector<Medium>& media, real omega, const Medium& outer,
-                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np) {
+                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np, std::shared_ptr<CurvedNearStatic> st) {
                  if (bodies.empty() || bodies.size() != media.size()) throw py::value_error("je Koerper ein Medium erwartet");
-                 return nogil([&] { return std::make_unique<CurvedScatteringProblem>(bodies, media, omega, outer, hp, ep, np); });
+                 return nogil([&] { return std::make_unique<CurvedScatteringProblem>(bodies, media, omega, outer, hp, ep, np, st); });
              }),
              "bodies"_a, "media"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
-             "near"_a = CurvedNearParams{})
+             "near"_a = CurvedNearParams{}, "near_static"_a = nullptr)
         .def(py::init([](const QuadraticMesh& body, const Medium& medium, real omega, const Medium& outer, const HMatrixParams& hp,
-                         const EntryParams& ep, const CurvedNearParams& np) {
+                         const EntryParams& ep, const CurvedNearParams& np, std::shared_ptr<CurvedNearStatic> st) {
                  return nogil([&] {
-                     return std::make_unique<CurvedScatteringProblem>(std::vector<QuadraticMesh>{body}, std::vector<Medium>{medium}, omega, outer, hp, ep, np);
+                     return std::make_unique<CurvedScatteringProblem>(std::vector<QuadraticMesh>{body}, std::vector<Medium>{medium}, omega, outer, hp, ep, np, st);
                  });
              }),
              "body"_a, "medium"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
-             "near"_a = CurvedNearParams{})
+             "near"_a = CurvedNearParams{}, "near_static"_a = nullptr)
         .def("solve_plane_wave", &CurvedScatteringProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
              py::call_guard<py::gil_scoped_release>())
         .def("solve_rhs", [](const CurvedScatteringProblem& P, const CArr& b, const SolveOptions& o) {
@@ -271,7 +287,9 @@ konstant: 5,7 % bei Glas, 7,3 % bei Gold); Konvergenz etwa O(h^4) (docs/results_
         .def_property_readonly("body_begin", &CurvedScatteringProblem::body_begin)
         .def_property_readonly("unknowns", &CurvedScatteringProblem::unknowns)
         .def_property_readonly("hmatrix_bytes", &CurvedScatteringProblem::hmatrix_bytes)
-        .def_property_readonly("near_seconds", &CurvedScatteringProblem::near_seconds);
+        .def_property_readonly("near_seconds", &CurvedScatteringProblem::near_seconds)
+        .def_property_readonly("near_static", [](const CurvedScatteringProblem& P) { return std::const_pointer_cast<CurvedNearStatic>(P.near_static()); },
+                               "statische Nahanteile der Vereinigung aller Koerper (fuer weitere Wellenlaengen; v0.81)");
 
     // geschichtete Koerper (v0.62)
     m.def("offset_surface", [](const QuadraticMesh& q, real d) { return nogil([&] { return offset_surface(q, d); }); }, "mesh"_a, "d"_a,

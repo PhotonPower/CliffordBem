@@ -10,7 +10,7 @@ import typing
 
 _Vec3Like: typing.TypeAlias = collections.abc.Sequence[float] | numpy.typing.NDArray[numpy.float64]
 _CVec3Like: typing.TypeAlias = collections.abc.Sequence[complex] | numpy.typing.NDArray[numpy.complex128]
-__all__: list[str] = ['AcaMode', 'Adjacency', 'BLADE_NAMES', 'BeamField', 'BoundaryOperator', 'CauchyOperator', 'ChiralCauchyOperator', 'Coating', 'ConstantMaterial', 'CurvedCauchyOperator', 'CurvedHMatrix', 'CurvedKernelEntries', 'CurvedLayeredGeometry', 'CurvedLayeredScatteringProblem', 'CurvedLayeredTransmissionOperator', 'CurvedNearParams', 'CurvedScatteringProblem', 'CurvedTwoPortBody', 'CurvedTwoPortProblem', 'DipoleField', 'DipolePolarizability', 'DipoleRates', 'EntryParams', 'FeatureSet', 'FieldGradient', 'GmresResult', 'HAS_OPENMP', 'HMatrixParams', 'HStats', 'HodlrParams', 'IncidentField', 'KernelEntries', 'KernelHMatrix', 'LayeredGeometry', 'LayeredResult', 'LayeredScatteringProblem', 'LayeredTransmissionOperator', 'LinearCauchyOperator', 'LinearKernelEntries', 'LinearScatteringProblem', 'Material', 'Medium', 'Multivector', 'NearFieldEvaluator', 'NearFieldOperator', 'NearFieldOptions', 'PlaneWaveField', 'PlaneWaveIncidence', 'PlaneWaveResult', 'QuadraticMesh', 'ScatteringProblem', 'SolveOptions', 'TabulatedMaterial', 'ThinBody', 'ThinLayerModel', 'ThinLayerScatteringProblem', 'TransmissionOperator', 'TriangleMesh', 'TwoPortBody', 'TwoPortLayerProblem', 'TwoPortOptions', 'ZeroField', 'blade_grade', 'blade_sign', 'chiral_dipole_field', 'circular_polarization', 'curved_layered_near_params', 'curved_near_field_options', 'dipole_field', 'dipole_particle_force', 'dipole_rates', 'distance_to_surface', 'emitter_force', 'exterior_near_field', 'exterior_near_field_curved', 'extinction_cross_section', 'extinction_cross_section_curved', 'extinction_cross_section_linear', 'extinction_in_medium', 'far_field', 'far_field_E', 'far_field_curved', 'far_field_linear', 'fields_with_gradients', 'fluorescence_enhancement', 'force_from_far_field', 'force_from_traces', 'force_on_offset', 'force_on_sphere', 'forward_amplitude', 'forward_amplitude_in_medium', 'forward_amplitude_linear', 'free_dipole_im', 'free_dipole_recoil', 'gmres', 'group_by_clusters', 'group_by_features', 'helicity_part', 'helicity_projector', 'helicity_projector_sign', 'layered_entry_params', 'lebedev', 'linear_hmatrix', 'linear_to_constant', 'linear_trace_value', 'make_cube_graded', 'make_cube_uniform', 'make_icosphere', 'make_icosphere_graded', 'make_quadratic', 'make_quadratic_sphere', 'near_field_evaluator', 'near_field_evaluator_curved', 'offset_surface', 'omp_threads', 'pi', 'plane_wave_evaluator', 'plane_wave_incidence', 'plane_wave_trace', 'plane_wave_trace_curved', 'plane_wave_trace_linear', 'polarizability_from_mie', 'project_dipole', 'project_incident_curved', 'project_plane_wave', 'project_plane_wave_linear', 'project_point_source_curved', 'quadratic_icosphere', 'radiated_momentum', 'read_gmsh', 'read_gmsh_quadratic', 'require_separated', 'scattered_field', 'scattered_field_curved', 'scattered_field_curved_hmatrix', 'set_num_threads', 'signed_volume', 'stress_dot_normal', 'translated', 'transmission_map', 'winding_number', 'write_gmsh22', 'write_gmsh22_quadratic']
+__all__: list[str] = ['AcaMode', 'Adjacency', 'BLADE_NAMES', 'BeamField', 'BoundaryOperator', 'CauchyOperator', 'ChiralCauchyOperator', 'Coating', 'ConstantMaterial', 'CurvedCauchyOperator', 'CurvedHMatrix', 'CurvedKernelEntries', 'CurvedLayeredGeometry', 'CurvedLayeredScatteringProblem', 'CurvedLayeredTransmissionOperator', 'CurvedNearParams', 'CurvedNearStatic', 'CurvedScatteringProblem', 'CurvedTwoPortBody', 'CurvedTwoPortProblem', 'DipoleField', 'DipolePolarizability', 'DipoleRates', 'EntryParams', 'FeatureSet', 'FieldGradient', 'GmresResult', 'HAS_OPENMP', 'HMatrixParams', 'HStats', 'HodlrParams', 'IncidentField', 'KernelEntries', 'KernelHMatrix', 'LayeredGeometry', 'LayeredResult', 'LayeredScatteringProblem', 'LayeredTransmissionOperator', 'LinearCauchyOperator', 'LinearKernelEntries', 'LinearScatteringProblem', 'Material', 'Medium', 'Multivector', 'NearFieldEvaluator', 'NearFieldOperator', 'NearFieldOptions', 'PlaneWaveField', 'PlaneWaveIncidence', 'PlaneWaveResult', 'QuadraticMesh', 'ScatteringProblem', 'SolveOptions', 'TabulatedMaterial', 'ThinBody', 'ThinLayerModel', 'ThinLayerScatteringProblem', 'TransmissionOperator', 'TriangleMesh', 'TwoPortBody', 'TwoPortLayerProblem', 'TwoPortOptions', 'ZeroField', 'blade_grade', 'blade_sign', 'chiral_dipole_field', 'circular_polarization', 'curved_layered_near_params', 'curved_near_field_options', 'curved_near_static', 'dipole_field', 'dipole_particle_force', 'dipole_rates', 'distance_to_surface', 'emitter_force', 'exterior_near_field', 'exterior_near_field_curved', 'extinction_cross_section', 'extinction_cross_section_curved', 'extinction_cross_section_linear', 'extinction_in_medium', 'far_field', 'far_field_E', 'far_field_curved', 'far_field_linear', 'fields_with_gradients', 'fluorescence_enhancement', 'force_from_far_field', 'force_from_traces', 'force_on_offset', 'force_on_sphere', 'forward_amplitude', 'forward_amplitude_in_medium', 'forward_amplitude_linear', 'free_dipole_im', 'free_dipole_recoil', 'gmres', 'group_by_clusters', 'group_by_features', 'helicity_part', 'helicity_projector', 'helicity_projector_sign', 'layered_entry_params', 'lebedev', 'linear_hmatrix', 'linear_to_constant', 'linear_trace_value', 'make_cube_graded', 'make_cube_uniform', 'make_icosphere', 'make_icosphere_graded', 'make_quadratic', 'make_quadratic_sphere', 'near_field_evaluator', 'near_field_evaluator_curved', 'offset_surface', 'omp_threads', 'pi', 'plane_wave_evaluator', 'plane_wave_incidence', 'plane_wave_trace', 'plane_wave_trace_curved', 'plane_wave_trace_linear', 'polarizability_from_mie', 'project_dipole', 'project_incident_curved', 'project_plane_wave', 'project_plane_wave_linear', 'project_point_source_curved', 'quadratic_icosphere', 'radiated_momentum', 'read_gmsh', 'read_gmsh_quadratic', 'require_separated', 'scattered_field', 'scattered_field_curved', 'scattered_field_curved_hmatrix', 'set_num_threads', 'signed_volume', 'stress_dot_normal', 'translated', 'transmission_map', 'winding_number', 'write_gmsh22', 'write_gmsh22_quadratic']
 class Multivector:
     """
     Element der komplexifizierten Clifford-Algebra Cl3(C).
@@ -1818,6 +1818,14 @@ class CurvedNearParams:
     def ss_orders(self, arg0: typing.Annotated[collections.abc.Sequence[typing.Annotated[collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex], "FixedSize(4)"]], "FixedSize(3)"]) -> None:
         ...
     @property
+    def static_split(self) -> bool:
+        """
+        Nahpaare aus statischen Anteilen und glattem Rest (v0.81; False: direkt wie bis v0.80)
+        """
+    @static_split.setter
+    def static_split(self, arg0: bool) -> None:
+        ...
+    @property
     def subtract(self) -> bool:
         """
         Singularitaetssubtraktion am Tangentialdreieck (sonst doppelt adaptiv)
@@ -1832,6 +1840,24 @@ class CurvedNearParams:
         """
     @subtract_outer_ratio.setter
     def subtract_outer_ratio(self, arg0: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        ...
+class CurvedNearStatic:
+    """
+    Statische (von k unabhaengige) Nahanteile eines quadratischen Netzes (v0.81): je Nahpaar A_0 ... A_3 aus
+    Phi_k n = A_0 - ik A_1 + k^2 A_2 - (ik)^3/2 A_3 + glatter Rest. Einmal je Netz gerechnet; fuer ein Spektrum an
+    CurvedScatteringProblem(..., near_static=...) uebergeben (gleiche EntryParams/CurvedNearParams).
+    """
+    @property
+    def elements(self) -> int:
+        ...
+    @property
+    def pairs(self) -> int:
+        ...
+    @property
+    def seconds(self) -> float:
+        ...
+    @property
+    def with_a4(self) -> bool:
         ...
 class CurvedKernelEntries:
     """
@@ -1863,10 +1889,10 @@ class CurvedScatteringProblem:
     konstant: 5,7 % bei Glas, 7,3 % bei Gold); Konvergenz etwa O(h^4) (docs/results_curved.md).
     """
     @typing.overload
-    def __init__(self, bodies: collections.abc.Sequence[QuadraticMesh], media: collections.abc.Sequence[Medium], omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ...) -> None:
+    def __init__(self, bodies: collections.abc.Sequence[QuadraticMesh], media: collections.abc.Sequence[Medium], omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ..., near_static: CurvedNearStatic = None) -> None:
         ...
     @typing.overload
-    def __init__(self, body: QuadraticMesh, medium: Medium, omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ...) -> None:
+    def __init__(self, body: QuadraticMesh, medium: Medium, omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ..., near_static: CurvedNearStatic = None) -> None:
         ...
     def solve_plane_wave(self, d: _Vec3Like, p: _CVec3Like, options: SolveOptions = ...) -> PlaneWaveResult:
         ...
@@ -1884,6 +1910,11 @@ class CurvedScatteringProblem:
     @property
     def near_seconds(self) -> float:
         ...
+    @property
+    def near_static(self) -> CurvedNearStatic:
+        """
+        statische Nahanteile der Vereinigung aller Koerper (fuer weitere Wellenlaengen; v0.81)
+        """
     @property
     def unknowns(self) -> int:
         ...
@@ -2254,6 +2285,10 @@ def curved_layered_near_params() -> CurvedNearParams:
 def curved_near_field_options() -> NearFieldOptions:
     """
     Voreinstellung der Nahfeldauswertung gekruemmter Elemente: H-Matrix ab 4000 Punkten, eps = 1e-6 (eben 2000 Punkte, 1e-4)
+    """
+def curved_near_static(mesh: QuadraticMesh, entries: EntryParams = ..., near: CurvedNearParams = ..., with_a4: bool = False) -> CurvedNearStatic:
+    """
+    statische Nahanteile eines Netzes (v0.81); fuer Spektren einmal rechnen und an CurvedScatteringProblem uebergeben
     """
 def dipole_field(medium: Medium, omega: typing.SupportsFloat | typing.SupportsIndex, r0: _Vec3Like, p: _CVec3Like, x: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], md: _CVec3Like = ...) -> tuple:
     """

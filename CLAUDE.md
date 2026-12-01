@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.80** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.81** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -13,7 +13,7 @@ externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Proj
 | unstetig linear / quadratisch gekrümmt | `CurvedScatteringProblem` | v0.47 | Glas −0,012 %, Gold −0,007 %, etwa O(h⁴) |
 
 Die Herleitung, Messungen und Begründungen der gekrümmten Elemente stehen in `docs/results_curved.md` (Stufen 1, 2a, 1b,
-2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium, dünne Schichten erster Ordnung, auch chiral, Zweitor, Felder im Zweitor) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
+2b, Gmsh, Nahquadratur, H-Matrix, Geometrie, Gauß-Regeln, Sauter-Schwab, Produkt, Aufbau, Nahfeld und Kräfte, chirales Außenmedium, Python-Felder, Nahfeld-H-Matrix, geschichtete Körper, ACA auf Quadraturpunkten, Nahfeld geschichteter Körper, Felder in Kernen und Schichten, Dipole in Schichten, Dipole in chiralen Gebieten, Raten im chiralen Außenraum, Kräfte bei beliebiger Anregung, Dipolkraft im chiralen Medium, dünne Schichten erster Ordnung, auch chiral, Zweitor, Felder im Zweitor, statische Nahanteile) – vor Arbeiten an linearen/gekrümmten Elementen lesen.
 
 ## Bauen und testen
 
@@ -165,7 +165,9 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    (Gold, ein Kern, `prototype/curved/build_profile.cpp`): H-Matrizen ≈ 11 s (ACA auf Quadraturpunkten seit v0.64 eingebaut,
    `HMatrixParams::point_aca`, Laufzeit noch zu messen – nur auf einem Rechner ohne fremde Last, der Linux-Rechner ist ein
    Mehrbenutzer-Rechner –, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
-   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Kein großer Einzelhebel mehr (results_curved.md).
+   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Seit v0.81 Nahpaare aus statischen Anteilen (ein reeller Durchlauf je Netz,
+   je Wellenzahl nur der glatte Rest; Mac grob: Aufbau −31 bis −49 %, Spektren −46 bis −70 %); verbleibend vor allem die H-Matrizen.
+   Offen: dasselbe für geschichtete Körper und das Zweitor (je Gebiet bzw. Fläche eigene Anteile; Spektren noch ohne Weitergabe).
    Sauter-Schwab auf verzerrten Elementen (längste Kante/Höhe > 1,7) konvergiert langsam (Ausreißer bis 10⁻⁴ auf
    Gmsh-Netzen) – Ordnung nach Elementform wählen? Lösen kostet so viel wie der Aufbau. Immer erst messen.
 2. **Nahfeld und Kräfte auf gekrümmten Elementen (Rest):** Karten seit v0.61 mit H-Matrix (ab 4 000 Punkten, so schnell
@@ -183,8 +185,14 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    dicke Schichten 30–40 % billiger; offen: tanh selbst kostet bei dicken Schichten so viel wie E₁ + E₂ (Resolventen); Dipole in einer Schicht des Zweitors – abgelehnt, weil B_G am Dipol spitze Spuren nicht
    wiedergibt; dafür die exakte Formulierung; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit v0.78, Kräfte seit v0.79). Dünne Schichten erster Ordnung
    seit v0.73, chiral seit v0.75; Felder in Schichten auch für ebene Elemente seit v0.74.
-4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
-5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
+4. **Erster Lauf von `test_curved_layered` auf dem Mac (nach v0.81, 4 Threads)**: Teile (8)–(10), (12b/c), (13) bestehen; drei
+   Prüfungen nicht, alle unabhängig von v0.81 (mit `static_split = False` bitgleich): (11b) Impulsbilanz Dipol in der Schale
+   0,2 – hängt vom Kugelradius ab (R = 1,5 / 2 / 3 / 5: 0,23 / 0,03 / 0,018 / 0,014), nicht von der Winkelauflösung; Dipol im Kern
+   derselben Geometrie 1,4·10⁻⁴. Nahe der Schale ist das Feld aus der am Dipol spitzen Außenspur zu ungenau, ein Rest von 1,4 %
+   bleibt aber auch weit weg – Ursache offen. (11d) chirales Wasser 0,1: Parallelfläche 0,2 vom Dipol (Quadratur; bei 1,5 hält die
+   Bilanz in beiden Formulierungen, v0.79). (12a) verlangt Bitgleichheit, gilt nur mit einem Thread (ctest).
+5. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
+6. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
    Spitzen im C++-Kern, Substrate, parallele Tests auf Mehrkernrechnern, Stabilität der Dünnschicht-Näherung für d ≳ h.
 
 ## Kurzbeispiel (Python)
