@@ -46,6 +46,8 @@ def generate() -> str:
         st = l.strip()
         if st.startswith("__version__: str = "):                   # Wert aus CMakeLists.txt, sonst bei jeder Version veraltet
             l = "__version__: str\n"
+        elif st.startswith("_SOURCE_DATA_DIR: str = "):            # Pfad des Bau-Rechners, nicht in die Stubs
+            l = "_SOURCE_DATA_DIR: str\n"
         elif st.startswith("__hash__: typing.ClassVar[None] = None"):
             l = l.rstrip("\n") + "  # type: ignore[assignment]\n"
         elif st.startswith(("def __eq__(self, arg0:", "def __ne__(self, arg0:")) and "object" not in st:
