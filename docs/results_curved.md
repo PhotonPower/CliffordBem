@@ -883,8 +883,8 @@ Ausreißer. Das sind die Eigenwerte des Hauptsymbols von 2(1 + J)⁻¹T₁, die 
 (0,19 − 0,54i; 0,47 + 0,81i; 1,54 − 0,81i; 1,81 + 0,54i). Die Iterationszahl ist also durch den Materialkontrast
 festgelegt, nicht durch Netz oder Geometrie. Lokale Vorkonditionierer (Blöcke, HODLR) können daran nichts ändern; das
 entspricht dem Befund für glatte plasmonische Körper im ebenen Pfad (`results_preconditioning.md`). Ändern ließe es sich
-nur über den Operator selbst (Vorkonditionierung vom Calderón-Typ, jede Iteration etwa doppelt so teuer) oder, bei vielen
-rechten Seiten, über Recycling und Deflation.
+nur über den Operator selbst (Vorkonditionierung vom Calderón-Typ – gemessen nach v0.80 und ohne Gewinn, Abschnitt
+„Messung: Calderón-Vorkonditionierung“) oder, bei vielen rechten Seiten, über Recycling und Deflation.
 
 **Toleranz** (Fehler von σ_ext gegen tol 10⁻¹², 1 280 Elemente):
 
@@ -1702,3 +1702,38 @@ Voreinstellung der Unterteilung d = 0,2 +0,029 % statt +0,060 %, Felder der Glas
 0,82 %, außen 0,06 % statt 0,12 / 0,97 / 0,11 %. Schlechter: d = 0,3 mit drei Teilschichten −0,057 % statt −0,009 % (vorher
 offenbar Fehlerauslöschung) und die Energiebilanz des Dipols im verlustfreien Kern, nicht strahlend/gesamt 2,7·10⁻⁴ statt
 4,8·10⁻⁵ (Reziprozität Kern–außen 2,3·10⁻⁴ statt 5,7·10⁻⁵; unabhängig vom Vorkonditionierer geprüft).
+
+## Messung: Calderón-Vorkonditionierung (nach v0.80)
+
+Die Iterationszahl gekrümmter Elemente ist durch das Hauptsymbol festgelegt (Abschnitt „Vorkonditionierung gekrümmter
+Elemente“): Bei Gold liegen die Eigenwerte von 2(1 + J)⁻¹T₁ auf vier Ästen um 0,19 − 0,54i, 0,47 + 0,81i, 1,54 − 0,81i,
+1,81 + 0,54i. Offen war, ob ein Vorkonditionierer mit dem Operator selbst (Calderón-Typ) sie zusammenzieht.
+
+**Ansatz.** Im Hauptsymbol ist E₁ = E₂ = E mit E² = 1. Vertauschte J mit E, wäre
+M = ½(1 + E) + ½(1 − E)J⁻¹ = ½[(1 + J⁻¹) − E(J⁻¹ − 1)] die exakte Inverse von T₁ – eine E-Anwendung mehr je Iteration (etwa
+1,5-fache Kosten), keine neue H-Matrix (E = E₂ oder E₁).
+
+**Symbol** (`prototype/curved/calderon_symbol.py`; ebene Fläche, Ê = −iξ̂n als Linksmultiplikation):
+
+- J vertauscht nicht mit Ê (relativer Kommutator 0,84): Ê wirkt durch Linksmultiplikation, J ist nur unter Drehungen um n
+  (beidseitige Multiplikation) invariant.
+- Eine exakte Inverse der Form X + ÊY oder X + ÊY + ÊZÊ mit drehinvarianten lokalen X, Y, Z (Kommutante der Drehungen um n,
+  Dimension 24) gibt es nicht: Rest bei Gold 0,78 bzw. 0,35, bei Glas 0,08 bzw. 0,04.
+- Spektrum von T̂M̂: M aus dem Ansatz bringt sieben von acht Eigenwerten genau auf 1, der achte liegt bei Gold bei −2,27, nahe
+  der Resonanz (ε = −2,3 + 0,2i) bei −0,18, bei ε = −30 + i bei −7,0; bei Glas bei 1,17. Auch die anderen Anordnungen
+  (½(1 + E) + ½J⁻¹(1 − E), mit lokalem Faktor) behalten bei Re ε < 0 einen Eigenwert mit negativem Realteil. Der lokale
+  Vorkonditionierer hat dagegen vier Werte rechts der Null.
+
+**Am Operator** (`prototype/curved/calderon_precond.cpp`; Kugel, ebene Welle, Iterationen bei tol 10⁻⁶ / 10⁻¹⁰):
+
+| Fall | lokal 2(1 + J_G)⁻¹ | Calderón mit E₂ | Calderón mit E₁ |
+|---|---:|---:|---:|
+| Gold, ωa = 0,5, 320 Elemente | 26 / 46 | 50 / 89 | 47 / 87 |
+| Gold in Wasser, 720 Elemente | 26 / 47 | 45 / 85 | 44 / 82 |
+| nahe Dipolresonanz (ε = −2,3 + 0,2i), 320 | 33 / 64 | 47 / 88 | 47 / 86 |
+| Glas (ε = 2,25), ωa = 1, 320 | 10 / 15 | 8 / 13 | 8 / 13 |
+
+Bei Metallen braucht der Calderón-Vorkonditionierer fast doppelt so viele Iterationen, bei Glas 20 % weniger – bei 1,5-fachen
+Kosten je Iteration in keinem Fall ein Gewinn. Die Lösungen stimmen überein (σ auf 3·10⁻¹¹). Der negative Eigenwert folgt aus
+Re ε < 0 selbst (bei ε = −1 entartete das Symbol, die quasistatische Flächenplasmonresonanz); keine Umordnung der Faktoren
+beseitigt ihn. Für T₁ bleibt der lokale Vorkonditionierer; der Punkt ist aus den offenen Aufgaben gestrichen.

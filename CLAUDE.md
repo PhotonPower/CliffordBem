@@ -173,8 +173,9 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Element) bestimmt, nicht von Kernauswertungen. Kraft aus Randspuren und Fernfeld nur als zusätzliche Gegenprobe.
 3. Gekrümmte Elemente: Vorkonditionierung gemessen (results_curved.md): Iterationen durch das Hauptsymbol (Materialkontrast)
    festgelegt, lokale Vorkonditionierer (Block, HODLR) wirkungslos; Krylov-Recycling über mehrere rechte Seiten
-   ebenfalls gemessen und ohne Nutzen (≤ 16 % Iterationen, keine Zeit; breites Spektrum ohne Ausreißer). Offen nur noch
-   Calderón-Vorkonditionierung (jede Iteration etwa doppelt so teuer).
+   ebenfalls gemessen und ohne Nutzen (≤ 16 % Iterationen, keine Zeit; breites Spektrum ohne Ausreißer). Calderón-
+   Vorkonditionierung nach v0.80 gemessen und ohne Gewinn (bei Metallen bleibt im Symbol ein Eigenwert mit negativem Realteil:
+   Gold 26 → 50 Iterationen, Glas 10 → 8 bei 1,5-fachen Kosten je Iteration; `prototype/curved/calderon_*`).
    Geschichtete Körper gekrümmt seit v0.62 (lineare Elemente bringen an glatten Körpern nichts); Aufbau dünner Schichten
    v0.63 (d = 0,01: 80–160 s statt 290–430 s; äußeres Kriterium 3, polare Korrektur). Offen: das Band der Breite d um die
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
