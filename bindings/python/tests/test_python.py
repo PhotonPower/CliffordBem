@@ -777,6 +777,40 @@ def test_curved_layered():
     assert 0.5 * 1.07e-3 < cdv < 1.5 * 1.07e-3, cdv                     # Mie: CD = 1,072e-3
 
 
+def test_curved_twoport():
+    """Zweitor auf gekruemmten Elementen (v0.76): duenne neutrale Schicht wie der homogene Koerper, Glasschale gegen
+    Aden-Kerker (grobes Netz), solve_rhs wie solve_plane_wave, Aussenspur, Operatoren und Fehlerbehandlung."""
+    gold, glass = cb.Medium(eps=-11 + 1.2j), cb.Medium(eps=2.25)
+    so = cb.SolveOptions(tol=1e-10)
+    q2 = cb.quadratic_icosphere(2)
+    bare = cb.CurvedScatteringProblem(q2, gold, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    c = [cb.Coating(1e-3, cb.Medium())]
+    surf = cb.CurvedTwoPortProblem.layer_surfaces(q2, c)
+    assert len(surf) == 2 and len(surf[1]) == len(q2)
+    P = cb.CurvedTwoPortProblem(q2, gold, c, 0.5)
+    r = P.solve_plane_wave(d=Z, p=X, options=so)
+    assert abs(r.sigma_ext / bare - 1) < 3e-4, r.sigma_ext / bare - 1      # 80 Elemente, Parallelflaeche: 1,05e-4
+    assert P.unknowns == len(P) == 48 * 80 and P.layers() == 1 and P.input_layers() == 1 and P.bodies == 1
+    assert P.spectral_radius() > 0 and P.poles() >= 0 and P.hmatrix_bytes > 0
+    # Glasschale bis 1,2 (2 x 80 Elemente, konzentrische Kugeln): Aden-Kerker Q_ext = 0,95996079 (wie test_curved_layered)
+    body = cb.CurvedTwoPortBody([q2, cb.quadratic_icosphere(2, 1.2)], gold, [cb.Coating(0.2, glass)])
+    assert len(body.layers) == 1 and len(body.surfaces) == 2
+    T = cb.CurvedTwoPortProblem([body], 0.5)
+    r = T.solve_plane_wave(d=Z, p=X, options=so)
+    assert abs(r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1) < 1e-2, r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1
+    assert T.layers() >= 1 and len(r.h) == T.unknowns
+    b = cb.plane_wave_trace_curved(T.exterior_mesh, T.exterior_medium, 0.5, Z, X)
+    r2 = T.solve_rhs(b, so)
+    assert np.allclose(r2.h, r.h, atol=1e-12)
+    he = T.exterior_trace(r.h)
+    assert len(he) == 24 * len(T.exterior_mesh)
+    assert np.isclose(cb.extinction_cross_section_curved(T.exterior_mesh, he - b, 0.5, 1.0, Z, X), r.sigma_ext)
+    x = np.ones(T.unknowns, dtype=complex)
+    assert T.apply(x).shape == x.shape and T.precondition(x).shape == x.shape
+    assert raises(ValueError, cb.CurvedTwoPortBody, [q2], gold, [cb.Coating(0.2, glass)])
+    assert raises(ValueError, cb.CurvedTwoPortProblem, q2, gold, [], 0.5)
+
+
 def test_type_stubs():
     """Typ-Stubs (v0.68): _cbem.pyi neben dem Modul, gueltiges Python, jeder oeffentliche Name des Moduls und jede Methode
     der Klassen darin (sonst veraltet: tools/make_stubs.py ausfuehren), py.typed vorhanden."""

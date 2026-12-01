@@ -10,7 +10,7 @@ import typing
 
 _Vec3Like: typing.TypeAlias = collections.abc.Sequence[float] | numpy.typing.NDArray[numpy.float64]
 _CVec3Like: typing.TypeAlias = collections.abc.Sequence[complex] | numpy.typing.NDArray[numpy.complex128]
-__all__: list[str] = ['AcaMode', 'Adjacency', 'BLADE_NAMES', 'BeamField', 'BoundaryOperator', 'CauchyOperator', 'ChiralCauchyOperator', 'Coating', 'ConstantMaterial', 'CurvedCauchyOperator', 'CurvedHMatrix', 'CurvedKernelEntries', 'CurvedLayeredGeometry', 'CurvedLayeredScatteringProblem', 'CurvedLayeredTransmissionOperator', 'CurvedNearParams', 'CurvedScatteringProblem', 'DipoleField', 'DipolePolarizability', 'DipoleRates', 'EntryParams', 'FeatureSet', 'FieldGradient', 'GmresResult', 'HAS_OPENMP', 'HMatrixParams', 'HStats', 'HodlrParams', 'IncidentField', 'KernelEntries', 'KernelHMatrix', 'LayeredGeometry', 'LayeredResult', 'LayeredScatteringProblem', 'LayeredTransmissionOperator', 'LinearCauchyOperator', 'LinearKernelEntries', 'LinearScatteringProblem', 'Material', 'Medium', 'Multivector', 'NearFieldEvaluator', 'NearFieldOperator', 'NearFieldOptions', 'PlaneWaveField', 'PlaneWaveIncidence', 'PlaneWaveResult', 'QuadraticMesh', 'ScatteringProblem', 'SolveOptions', 'TabulatedMaterial', 'ThinBody', 'ThinLayerModel', 'ThinLayerScatteringProblem', 'TransmissionOperator', 'TriangleMesh', 'TwoPortBody', 'TwoPortLayerProblem', 'TwoPortOptions', 'ZeroField', 'blade_grade', 'blade_sign', 'chiral_dipole_field', 'circular_polarization', 'curved_layered_near_params', 'curved_near_field_options', 'dipole_field', 'dipole_particle_force', 'dipole_rates', 'distance_to_surface', 'emitter_force', 'exterior_near_field', 'exterior_near_field_curved', 'extinction_cross_section', 'extinction_cross_section_curved', 'extinction_cross_section_linear', 'extinction_in_medium', 'far_field', 'far_field_E', 'far_field_curved', 'far_field_linear', 'fields_with_gradients', 'fluorescence_enhancement', 'force_from_far_field', 'force_from_traces', 'force_on_offset', 'force_on_sphere', 'forward_amplitude', 'forward_amplitude_in_medium', 'forward_amplitude_linear', 'free_dipole_im', 'free_dipole_recoil', 'gmres', 'group_by_clusters', 'group_by_features', 'helicity_part', 'helicity_projector', 'helicity_projector_sign', 'layered_entry_params', 'lebedev', 'linear_hmatrix', 'linear_to_constant', 'linear_trace_value', 'make_cube_graded', 'make_cube_uniform', 'make_icosphere', 'make_icosphere_graded', 'make_quadratic', 'make_quadratic_sphere', 'near_field_evaluator', 'near_field_evaluator_curved', 'offset_surface', 'omp_threads', 'pi', 'plane_wave_evaluator', 'plane_wave_incidence', 'plane_wave_trace', 'plane_wave_trace_curved', 'plane_wave_trace_linear', 'polarizability_from_mie', 'project_dipole', 'project_incident_curved', 'project_plane_wave', 'project_plane_wave_linear', 'project_point_source_curved', 'quadratic_icosphere', 'radiated_momentum', 'read_gmsh', 'read_gmsh_quadratic', 'require_separated', 'scattered_field', 'scattered_field_curved', 'scattered_field_curved_hmatrix', 'set_num_threads', 'signed_volume', 'stress_dot_normal', 'translated', 'transmission_map', 'winding_number', 'write_gmsh22', 'write_gmsh22_quadratic']
+__all__: list[str] = ['AcaMode', 'Adjacency', 'BLADE_NAMES', 'BeamField', 'BoundaryOperator', 'CauchyOperator', 'ChiralCauchyOperator', 'Coating', 'ConstantMaterial', 'CurvedCauchyOperator', 'CurvedHMatrix', 'CurvedKernelEntries', 'CurvedLayeredGeometry', 'CurvedLayeredScatteringProblem', 'CurvedLayeredTransmissionOperator', 'CurvedNearParams', 'CurvedScatteringProblem', 'CurvedTwoPortBody', 'CurvedTwoPortProblem', 'DipoleField', 'DipolePolarizability', 'DipoleRates', 'EntryParams', 'FeatureSet', 'FieldGradient', 'GmresResult', 'HAS_OPENMP', 'HMatrixParams', 'HStats', 'HodlrParams', 'IncidentField', 'KernelEntries', 'KernelHMatrix', 'LayeredGeometry', 'LayeredResult', 'LayeredScatteringProblem', 'LayeredTransmissionOperator', 'LinearCauchyOperator', 'LinearKernelEntries', 'LinearScatteringProblem', 'Material', 'Medium', 'Multivector', 'NearFieldEvaluator', 'NearFieldOperator', 'NearFieldOptions', 'PlaneWaveField', 'PlaneWaveIncidence', 'PlaneWaveResult', 'QuadraticMesh', 'ScatteringProblem', 'SolveOptions', 'TabulatedMaterial', 'ThinBody', 'ThinLayerModel', 'ThinLayerScatteringProblem', 'TransmissionOperator', 'TriangleMesh', 'TwoPortBody', 'TwoPortLayerProblem', 'TwoPortOptions', 'ZeroField', 'blade_grade', 'blade_sign', 'chiral_dipole_field', 'circular_polarization', 'curved_layered_near_params', 'curved_near_field_options', 'dipole_field', 'dipole_particle_force', 'dipole_rates', 'distance_to_surface', 'emitter_force', 'exterior_near_field', 'exterior_near_field_curved', 'extinction_cross_section', 'extinction_cross_section_curved', 'extinction_cross_section_linear', 'extinction_in_medium', 'far_field', 'far_field_E', 'far_field_curved', 'far_field_linear', 'fields_with_gradients', 'fluorescence_enhancement', 'force_from_far_field', 'force_from_traces', 'force_on_offset', 'force_on_sphere', 'forward_amplitude', 'forward_amplitude_in_medium', 'forward_amplitude_linear', 'free_dipole_im', 'free_dipole_recoil', 'gmres', 'group_by_clusters', 'group_by_features', 'helicity_part', 'helicity_projector', 'helicity_projector_sign', 'layered_entry_params', 'lebedev', 'linear_hmatrix', 'linear_to_constant', 'linear_trace_value', 'make_cube_graded', 'make_cube_uniform', 'make_icosphere', 'make_icosphere_graded', 'make_quadratic', 'make_quadratic_sphere', 'near_field_evaluator', 'near_field_evaluator_curved', 'offset_surface', 'omp_threads', 'pi', 'plane_wave_evaluator', 'plane_wave_incidence', 'plane_wave_trace', 'plane_wave_trace_curved', 'plane_wave_trace_linear', 'polarizability_from_mie', 'project_dipole', 'project_incident_curved', 'project_plane_wave', 'project_plane_wave_linear', 'project_point_source_curved', 'quadratic_icosphere', 'radiated_momentum', 'read_gmsh', 'read_gmsh_quadratic', 'require_separated', 'scattered_field', 'scattered_field_curved', 'scattered_field_curved_hmatrix', 'set_num_threads', 'signed_volume', 'stress_dot_normal', 'translated', 'transmission_map', 'winding_number', 'write_gmsh22', 'write_gmsh22_quadratic']
 class Multivector:
     """
     Element der komplexifizierten Clifford-Algebra Cl3(C).
@@ -2040,6 +2040,95 @@ class CurvedLayeredScatteringProblem:
         """
     @property
     def near_seconds(self) -> float:
+        ...
+    @property
+    def unknowns(self) -> int:
+        ...
+class CurvedTwoPortBody:
+    """
+    Koerper fuer das gekruemmte Zweitor: Flaechen Gamma_0 (Kern) ... Gamma_L (aussen)
+    """
+    core: Medium
+    def __init__(self, surfaces: collections.abc.Sequence[QuadraticMesh], core: Medium, layers: collections.abc.Sequence[Coating]) -> None:
+        ...
+    @property
+    def layers(self) -> list[Coating]:
+        ...
+    @layers.setter
+    def layers(self, arg1: collections.abc.Sequence[Coating]) -> None:
+        ...
+    @property
+    def surfaces(self) -> list[QuadraticMesh]:
+        ...
+    @surfaces.setter
+    def surfaces(self, arg1: collections.abc.Sequence[QuadraticMesh]) -> None:
+        ...
+class CurvedTwoPortProblem:
+    """
+    Beschichtete Koerper als Zweitor auf gekruemmten Elementen (v0.76): E_2 nur auf der Aussenflaeche, E_1 nur auf der
+    Kernflaeche, jede Schicht ueber u_top - u_bot = tanh(d B_G / 2)(u_top + u_bot) mit der Galerkin-Matrix B_G des Erzeugers
+    d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen dicht liegenden Flaechen; beliebige Dicke
+    (dicke Schichten werden nach der Kruemmung unterteilt, TwoPortOptions.split).
+    """
+    @staticmethod
+    def layer_surfaces(core_surface: QuadraticMesh, layers: collections.abc.Sequence[Coating]) -> list[QuadraticMesh]:
+        """
+        Parallelflaechen Gamma_0 ... Gamma_L zu den Schichtdicken
+        """
+    @typing.overload
+    def __init__(self, core_surface: QuadraticMesh, core: Medium, layers: collections.abc.Sequence[Coating], omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ..., options: TwoPortOptions = ...) -> None:
+        """
+        ein Koerper, Schichtflaechen als Parallelflaechen der Kernflaeche
+        """
+    @typing.overload
+    def __init__(self, bodies: collections.abc.Sequence[CurvedTwoPortBody], omega: typing.SupportsFloat | typing.SupportsIndex, outer: Medium = ..., hmatrix: HMatrixParams = ..., entries: EntryParams = ..., near: CurvedNearParams = ..., options: TwoPortOptions = ...) -> None:
+        """
+        Koerper mit eigenen Flaechen (z. B. konzentrische quadratic_icosphere)
+        """
+    def __len__(self) -> int:
+        ...
+    def apply(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
+        ...
+    def exterior_trace(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
+        """
+        Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)
+        """
+    def input_layers(self, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        ...
+    def layers(self, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        """
+        Zahl der Schichten nach der Unterteilung
+        """
+    def poles(self, l: typing.SupportsInt | typing.SupportsIndex = 0, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        ...
+    def precondition(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
+        ...
+    def solve_plane_wave(self, d: _Vec3Like, p: _CVec3Like, options: SolveOptions = ...) -> LayeredResult:
+        ...
+    def solve_rhs(self, b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], options: SolveOptions = ...) -> LayeredResult:
+        """
+        einfallende Spur auf exterior_mesh (z. B. project_incident_curved); Aussenspur = r.h[:24 N]
+        """
+    def spectral_radius(self, l: typing.SupportsInt | typing.SupportsIndex = 0, b: typing.SupportsInt | typing.SupportsIndex = 0) -> float:
+        """
+        Spektralradius von B_G (Schaetzung)
+        """
+    @property
+    def bodies(self) -> int:
+        ...
+    @property
+    def exterior_medium(self) -> Medium:
+        ...
+    @property
+    def exterior_mesh(self) -> QuadraticMesh:
+        """
+        Vereinigung der Aussenflaechen
+        """
+    @property
+    def hmatrix_bytes(self) -> float:
+        ...
+    @property
+    def mean_inner_iterations(self) -> float:
         ...
     @property
     def unknowns(self) -> int:

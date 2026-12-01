@@ -5,6 +5,7 @@
 #include "cbem/geometry/gmsh_io.hpp"
 #include "cbem/problems/curved_layered_problem.hpp"
 #include "cbem/problems/curved_problem.hpp"
+#include "cbem/problems/curved_twoport_problem.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
 #include "cbem/sources/curved_near_field.hpp"
 
@@ -449,6 +450,73 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
         .def_property_readonly("unknowns", &CurvedLayeredScatteringProblem::unknowns)
         .def_property_readonly("hmatrix_bytes", &CurvedLayeredScatteringProblem::hmatrix_bytes)
         .def_property_readonly("near_seconds", &CurvedLayeredScatteringProblem::near_seconds);
+
+    // --- Zweitor auf gekruemmten Elementen (v0.76) ------------------------------------------------------------------------------
+    py::class_<CurvedTwoPortBody>(m, "CurvedTwoPortBody", "Koerper fuer das gekruemmte Zweitor: Flaechen Gamma_0 (Kern) ... Gamma_L (aussen)")
+        .def(py::init([](const std::vector<QuadraticMesh>& s, const Medium& core, const std::vector<Coating>& l) {
+                 if (s.size() != l.size() + 1) throw py::value_error("CurvedTwoPortBody: len(surfaces) = len(layers) + 1 erwartet");
+                 return CurvedTwoPortBody{s, core, l};
+             }),
+             "surfaces"_a, "core"_a, "layers"_a)
+        .def_property("surfaces", [](const CurvedTwoPortBody& b) { return b.surfaces; },
+                      [](CurvedTwoPortBody& b, std::vector<QuadraticMesh> s) { b.surfaces = std::move(s); })
+        .def_readwrite("core", &CurvedTwoPortBody::core)
+        .def_property("layers", [](const CurvedTwoPortBody& b) { return b.layers; },
+                      [](CurvedTwoPortBody& b, std::vector<Coating> l) { b.layers = std::move(l); });
+
+    py::class_<CurvedTwoPortProblem>(m, "CurvedTwoPortProblem", R"doc(
+Beschichtete Koerper als Zweitor auf gekruemmten Elementen (v0.76): E_2 nur auf der Aussenflaeche, E_1 nur auf der
+Kernflaeche, jede Schicht ueber u_top - u_bot = tanh(d B_G / 2)(u_top + u_bot) mit der Galerkin-Matrix B_G des Erzeugers
+d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen dicht liegenden Flaechen; beliebige Dicke
+(dicke Schichten werden nach der Kruemmung unterteilt, TwoPortOptions.split).
+)doc")
+        .def(py::init([](const QuadraticMesh& core_s, const Medium& core, const std::vector<Coating>& l, real omega, const Medium& outer,
+                         const HMatrixParams& hp, const EntryParams& ep, const CurvedNearParams& np, const TwoPortOptions& opt) {
+                 if (l.empty()) throw py::value_error("mindestens eine Schicht erwartet");
+                 return nogil([&] { return std::make_unique<CurvedTwoPortProblem>(core_s, core, l, omega, outer, hp, ep, np, opt); });
+             }),
+             "core_surface"_a, "core"_a, "layers"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(),
+             "entries"_a = EntryParams{}, "near"_a = CurvedNearParams{}, "options"_a = TwoPortOptions{},
+             "ein Koerper, Schichtflaechen als Parallelflaechen der Kernflaeche")
+        .def(py::init([](const std::vector<CurvedTwoPortBody>& b, real omega, const Medium& outer, const HMatrixParams& hp, const EntryParams& ep,
+                         const CurvedNearParams& np, const TwoPortOptions& opt) {
+                 if (b.empty()) throw py::value_error("mindestens ein Koerper erwartet");
+                 return nogil([&] { return std::make_unique<CurvedTwoPortProblem>(b, omega, outer, hp, ep, np, opt); });
+             }),
+             "bodies"_a, "omega"_a, "outer"_a = Medium{}, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{},
+             "near"_a = CurvedNearParams{}, "options"_a = TwoPortOptions{}, "Koerper mit eigenen Flaechen (z. B. konzentrische quadratic_icosphere)")
+        .def_static("layer_surfaces", [](const QuadraticMesh& core, const std::vector<Coating>& l) {
+                        return nogil([&] { return CurvedTwoPortProblem::layer_surfaces(core, l); });
+                    }, "core_surface"_a, "layers"_a, "Parallelflaechen Gamma_0 ... Gamma_L zu den Schichtdicken")
+        .def("solve_plane_wave", &CurvedTwoPortProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>())
+        .def("solve_rhs", [](const CurvedTwoPortProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.exterior_mesh().size(), "b");
+                 return nogil([&] { return P.solve_rhs(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{}, "einfallende Spur auf exterior_mesh (z. B. project_incident_curved); Aussenspur = r.h[:24 N]")
+        .def_property_readonly("exterior_mesh", &CurvedTwoPortProblem::exterior_mesh, py::return_value_policy::reference_internal,
+                               "Vereinigung der Aussenflaechen")
+        .def("exterior_trace", [](const CurvedTwoPortProblem& P, const CArr& h) {
+                 if (static_cast<std::size_t>(h.size()) != P.size()) throw py::value_error("h: Laenge unknowns erwartet");
+                 std::vector<cplx> hv(h.data(), h.data() + h.size());
+                 return to_numpy(P.exterior_trace(hv));
+             }, "h"_a, "Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)")
+        .def_property_readonly("exterior_medium", &CurvedTwoPortProblem::exterior_medium)
+        .def("apply", [](const CurvedTwoPortProblem& P, const CArr& x) {
+            return apply_checked(P.size(), x, [&](const std::vector<cplx>& a, std::vector<cplx>& y) { P.apply(a, y); });
+        }, "x"_a)
+        .def("precondition", [](const CurvedTwoPortProblem& P, const CArr& x) {
+            return apply_checked(P.size(), x, [&](const std::vector<cplx>& a, std::vector<cplx>& y) { P.precondition(a, y); });
+        }, "x"_a)
+        .def("__len__", &CurvedTwoPortProblem::size)
+        .def_property_readonly("unknowns", &CurvedTwoPortProblem::size)
+        .def_property_readonly("bodies", &CurvedTwoPortProblem::bodies)
+        .def("layers", &CurvedTwoPortProblem::layers, "b"_a = 0, "Zahl der Schichten nach der Unterteilung")
+        .def("input_layers", &CurvedTwoPortProblem::input_layers, "b"_a = 0)
+        .def("poles", &CurvedTwoPortProblem::poles, "l"_a = 0, "b"_a = 0)
+        .def("spectral_radius", &CurvedTwoPortProblem::spectral_radius, "l"_a = 0, "b"_a = 0, "Spektralradius von B_G (Schaetzung)")
+        .def_property_readonly("mean_inner_iterations", &CurvedTwoPortProblem::mean_inner_iterations)
+        .def_property_readonly("hmatrix_bytes", &CurvedTwoPortProblem::hmatrix_bytes);
 }
 
 }  // namespace cbem::py_bind

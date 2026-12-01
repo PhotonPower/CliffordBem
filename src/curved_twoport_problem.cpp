@@ -1,0 +1,472 @@
+#include "cbem/problems/curved_twoport_problem.hpp"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+
+#include "cbem/geometry/sauter_schwab.hpp"
+#include "cbem/linalg/dense.hpp"
+#include "cbem/sources/chiral_incidence.hpp"
+
+namespace cbem {
+
+namespace {
+Multivector central(cplx a, cplx b) { return Multivector::blade(0, 0.5 * (a + b)) + Multivector::blade(7, cplx(0, 0.5) * (a - b)); }  // a P+ + b P-
+
+// Geometrie im Element als Polynom X = A + B u + C v + D u^2 + E u v + F v^2 (wie CurvedKernelEntries): Tangenten,
+// Normale, tangentiale Ableitungen der Normalen und inverse Metrik
+struct Geo { Vec3 Xu, Xv, n, nu, nv; real i11, i12, i22, J; };
+Geo geometry(const QuadraticMesh& m, std::size_t t, real u, real v) {
+    const auto V = m.flat.vertices(t); const auto& M = m.mid[t];
+    const Vec3 Bp = V[0] * -3.0 - V[1] + M[0] * 4.0, Cp = V[0] * -3.0 - V[2] + M[2] * 4.0;
+    const Vec3 Dp = (V[0] + V[1]) * 2.0 - M[0] * 4.0, Ep = (V[0] - M[0] + M[1] - M[2]) * 4.0, Fp = (V[0] + V[2]) * 2.0 - M[2] * 4.0;
+    Geo g;
+    g.Xu = Bp + Dp * (2 * u) + Ep * v; g.Xv = Cp + Ep * u + Fp * (2 * v);
+    const Vec3 Xuu = Dp * 2.0, Xuv = Ep, Xvv = Fp * 2.0;
+    const Vec3 c = cross(g.Xu, g.Xv); g.J = norm(c); g.n = c / g.J;
+    auto tang = [&](const Vec3& a) { return a - g.n * dot(g.n, a); };
+    g.nu = tang(cross(Xuu, g.Xv) + cross(g.Xu, Xuv)) / g.J; g.nv = tang(cross(Xuv, g.Xv) + cross(g.Xu, Xvv)) / g.J;
+    const real g11 = dot(g.Xu, g.Xu), g12 = dot(g.Xu, g.Xv), g22 = dot(g.Xv, g.Xv), det = g11 * g22 - g12 * g12;
+    g.i11 = g22 / det; g.i12 = -g12 / det; g.i22 = g11 / det;
+    return g;
+}
+
+// Parallelflaeche im Abstand nu: Tangenten X_i + nu n_i, duale Basis t^j(nu) = (1 + nu S)^{-1} t^j. W(nu, w) = sum_j t^j(nu)
+// (X_j . w) bildet einen Tangentialvektor w (Gradient oder Konormale auf Gamma) auf den der Parallelflaeche ab (exakt in nu)
+struct Par { Vec3 Xu, Xv; real i11, i12, i22; };
+Par parallel(const Geo& g, real nu) {
+    Par p; p.Xu = g.Xu + g.nu * nu; p.Xv = g.Xv + g.nv * nu;
+    const real g11 = dot(p.Xu, p.Xu), g12 = dot(p.Xu, p.Xv), g22 = dot(p.Xv, p.Xv), det = g11 * g22 - g12 * g12;
+    p.i11 = g22 / det; p.i12 = -g12 / det; p.i22 = g11 / det;
+    return p;
+}
+// Gradient einer Funktion mit Ableitungen fu, fv nach (u, v) auf der Parallelflaeche
+Vec3 grad_par(const Par& p, real fu, real fv) { return p.Xu * (p.i11 * fu + p.i12 * fv) + p.Xv * (p.i12 * fu + p.i22 * fv); }
+
+Multivector load(const std::vector<cplx>& x, std::size_t blk) { Multivector m; for (int q = 0; q < 8; ++q) m.c[q] = x[8 * blk + q]; return m; }
+
+// 24 x 24 zeilenweise
+using Blk = std::vector<cplx>;
+Blk matmul24(const Blk& A, const Blk& B) {
+    Blk C(576, cplx(0));
+    for (int r = 0; r < 24; ++r) for (int k = 0; k < 24; ++k) { const cplx a = A[r * 24 + k]; if (a == cplx(0)) continue; for (int c = 0; c < 24; ++c) C[r * 24 + c] += a * B[k * 24 + c]; }
+    return C;
+}
+Blk inverse24(const Blk& A) {
+    Matrix M(24, 24);
+    for (int r = 0; r < 24; ++r) for (int c = 0; c < 24; ++c) M(r, c) = A[r * 24 + c];
+    std::vector<std::size_t> piv; lu_factor(M, piv);
+    Blk I(576, cplx(0));
+    for (int c = 0; c < 24; ++c) {
+        std::vector<cplx> e(24, cplx(0)); e[c] = 1.0;
+        lu_solve(M, piv, e.data());
+        for (int r = 0; r < 24; ++r) I[r * 24 + c] = e[r];
+    }
+    return I;
+}
+void mv24(const Blk& A, const cplx* x, cplx* y) { for (int r = 0; r < 24; ++r) { cplx s = 0; for (int c = 0; c < 24; ++c) s += A[r * 24 + c] * x[c]; y[r] = s; } }
+// 3 x 3 auf den Basisindex (je Komponente) als 24 x 24
+Blk expand3(const std::array<real, 9>& T) {
+    Blk B(576, cplx(0));
+    for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) for (int q = 0; q < 8; ++q) B[(8 * a + q) * 24 + 8 * b + q] = T[3 * a + b];
+    return B;
+}
+// Koeffizienten von Basis a nach Basis b (gleiche Parameter): T = S_b^{-T} S_a^T
+std::array<real, 9> transfer(const std::array<real, 9>& Sa, const std::array<real, 9>& Sb) {
+    const real* s = Sb.data();
+    const real det = s[0] * (s[4] * s[8] - s[5] * s[7]) - s[1] * (s[3] * s[8] - s[5] * s[6]) + s[2] * (s[3] * s[7] - s[4] * s[6]);
+    std::array<real, 9> inv{};                                       // inv(S_b), zeilenweise
+    inv[0] = (s[4] * s[8] - s[5] * s[7]) / det; inv[1] = (s[2] * s[7] - s[1] * s[8]) / det; inv[2] = (s[1] * s[5] - s[2] * s[4]) / det;
+    inv[3] = (s[5] * s[6] - s[3] * s[8]) / det; inv[4] = (s[0] * s[8] - s[2] * s[6]) / det; inv[5] = (s[2] * s[3] - s[0] * s[5]) / det;
+    inv[6] = (s[3] * s[7] - s[4] * s[6]) / det; inv[7] = (s[1] * s[6] - s[0] * s[7]) / det; inv[8] = (s[0] * s[4] - s[1] * s[3]) / det;
+    std::array<real, 9> T{};
+    for (int a = 0; a < 3; ++a) for (int c = 0; c < 3; ++c) { real v = 0; for (int k = 0; k < 3; ++k) v += inv[k * 3 + a] * Sa[c * 3 + k]; T[3 * a + c] = v; }
+    return T;
+}
+void apply_transfer(const std::vector<std::array<real, 9>>& T, const std::vector<cplx>& x, std::vector<cplx>& y) {
+    const std::size_t N = T.size(); y.assign(24 * N, cplx(0));
+    for (std::size_t t = 0; t < N; ++t)
+        for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) {
+            const real w = T[t][3 * a + b];
+            for (int q = 0; q < 8; ++q) y[24 * t + 8 * a + q] += w * x[24 * t + 8 * b + q];
+        }
+}
+// groesste Hauptkruemmung (Betrag) in den Elementmitten
+real max_curvature(const QuadraticMesh& m) {
+    real kmax = 0;
+    for (std::size_t t = 0; t < m.size(); ++t) {
+        const Geo g = geometry(m, t, 1.0 / 3, 1.0 / 3);
+        const real I11 = dot(g.nu, g.Xu), I12 = 0.5 * (dot(g.nu, g.Xv) + dot(g.nv, g.Xu)), I22 = dot(g.nv, g.Xv);
+        const real W11 = g.i11 * I11 + g.i12 * I12, W12 = g.i11 * I12 + g.i12 * I22, W21 = g.i12 * I11 + g.i22 * I12, W22 = g.i12 * I12 + g.i22 * I22;
+        const real tr = 0.5 * (W11 + W22), dt = W11 * W22 - W12 * W21, disc = std::sqrt(std::max(0.0, tr * tr - dt));
+        kmax = std::max(kmax, std::max(std::abs(tr + disc), std::abs(tr - disc)));
+    }
+    return kmax;
+}
+}  // namespace
+
+CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const Multivector& iK, real nuoff) {
+    const std::size_t N = m.size();
+    if (S.size() != N) throw std::invalid_argument("curved_dirac_operator: je Element eine psi-Matrix");
+    CurvedDiracOperator D; D.N = N;
+    D.self.assign(N, {}); D.nb.assign(N, {}); D.cpl.assign(N, {}); D.diag2.assign(N, cplx(0));
+    std::map<std::pair<int, int>, std::vector<std::pair<std::size_t, int>>> edges;
+    for (std::size_t t = 0; t < N; ++t)
+        for (int e = 0; e < 3; ++e) {
+            const int a = m.flat.T[t][e], b = m.flat.T[t][(e + 1) % 3];
+            edges[{std::min(a, b), std::max(a, b)}].emplace_back(t, e);
+        }
+    for (const auto& kv : edges)
+        if (kv.second.size() != 2) throw std::invalid_argument("curved_dirac_operator: Flaeche nicht geschlossen oder nicht konform");
+    std::vector<std::array<int, 3>> nbe(N);                          // Kante des Nachbarn
+    for (std::size_t t = 0; t < N; ++t)
+        for (int e = 0; e < 3; ++e) {
+            const int va = m.flat.T[t][e], vb = m.flat.T[t][(e + 1) % 3];
+            const auto& sh = edges.at({std::min(va, vb), std::max(va, vb)});
+            const bool first = sh[0].first == t && sh[0].second == e;
+            D.nb[t][e] = first ? sh[1].first : sh[0].first; nbe[t][e] = first ? sh[1].second : sh[0].second;
+        }
+    const QuadRule r = QuadRule::subdivided(2);
+    std::vector<real> gs, gw; gauss_legendre01(6, gs, gw);
+    const real dlu[3] = {-1, 1, 0}, dlv[3] = {-1, 0, 1};
+    CBEM_OMP(omp parallel for schedule(dynamic, 8))
+    for (long it = 0; it < static_cast<long>(N); ++it) {
+        const std::size_t t = static_cast<std::size_t>(it);
+        auto& Mt = D.self[t];
+        // Flaechenanteil: psi_a n (iK psi_b - grad^(nu) psi_b), grad^(nu) = (1 + nu S)^{-1} grad (Parallelflaeche)
+        for (std::size_t qp = 0; qp < r.w.size(); ++qp) {
+            const real u = r.bary[qp][1], v = r.bary[qp][2], lam[3] = {r.bary[qp][0], u, v};
+            const Geo g = geometry(m, t, u, v);
+            const real w = 0.5 * r.w[qp] * g.J;
+            real psi[3], pu[3], pv[3];
+            for (int a = 0; a < 3; ++a) {
+                psi[a] = pu[a] = pv[a] = 0;
+                for (int k = 0; k < 3; ++k) { psi[a] += S[t][a * 3 + k] * lam[k]; pu[a] += S[t][a * 3 + k] * dlu[k]; pv[a] += S[t][a * 3 + k] * dlv[k]; }
+            }
+            const Multivector Nn = Multivector::vector(g.n), NiK = Nn * iK;
+            const Par pp = parallel(g, nuoff);
+            Multivector Db[3];
+            for (int b = 0; b < 3; ++b) Db[b] = Nn * Multivector::vector(grad_par(pp, pu[b], pv[b])) * cplx(-1.0);
+            for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b)
+                Mt[3 * a + b] = Mt[3 * a + b] + NiK * cplx(w * psi[a] * psi[b]) + Db[b] * cplx(w * psi[a]);
+        }
+        // Kanten: -n D^(nu) z enthaelt -1/2 oint psi_a n (1 + nu S)^{-1} nu_K (z_nb - z_eigen)
+        for (int e = 0; e < 3; ++e) {
+            const std::size_t tn = D.nb[t][e]; const int en = nbe[t][e];
+            const int va = m.flat.T[t][e];
+            const int ia = m.flat.T[tn][en] == va ? en : (en + 1) % 3, ib = ia == en ? (en + 1) % 3 : en;
+            const real dl[3] = {e == 0 ? -1.0 : e == 2 ? 1.0 : 0.0, e == 0 ? 1.0 : e == 1 ? -1.0 : 0.0, e == 1 ? 1.0 : e == 2 ? -1.0 : 0.0};
+            for (std::size_t k = 0; k < gs.size(); ++k) {
+                const real s = gs[k];
+                real l[3] = {0, 0, 0}; l[e] = 1 - s; l[(e + 1) % 3] = s;
+                real ln[3] = {0, 0, 0}; ln[ia] = 1 - s; ln[ib] = s;
+                const Geo g = geometry(m, t, l[1], l[2]);
+                const Vec3 dX = g.Xu * dl[1] + g.Xv * dl[2];
+                const real len = norm(dX);
+                const Vec3 nuk = cross(dX, g.n) / len;                       // Konormale nach aussen
+                const Vec3 Wnuk = grad_par(parallel(g, nuoff), dot(g.Xu, nuk), dot(g.Xv, nuk));   // (1 + nu S)^{-1} nu_K
+                const Multivector Q = Multivector::vector(g.n) * Multivector::vector(Wnuk);
+                const real w = gw[k] * len;
+                real pa[3], pb[3], pn[3];
+                for (int a = 0; a < 3; ++a) {
+                    pa[a] = pn[a] = 0;
+                    for (int q = 0; q < 3; ++q) { pa[a] += S[t][a * 3 + q] * l[q]; pn[a] += S[tn][a * 3 + q] * ln[q]; }
+                    pb[a] = pa[a];
+                }
+                for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b) {
+                    Mt[3 * a + b] = Mt[3 * a + b] + Q * cplx(0.5 * w * pa[a] * pb[b]);
+                    D.cpl[t][e][3 * a + b] = D.cpl[t][e][3 * a + b] + Q * cplx(-0.5 * w * pa[a] * pn[b]);
+                }
+            }
+        }
+    }
+    // Jacobi: Skalaranteil der Diagonalbloecke von B^2, gemittelt ueber a
+    for (std::size_t t = 0; t < N; ++t) {
+        cplx s = 0;
+        for (int a = 0; a < 3; ++a) {
+            Multivector acc;
+            for (int b = 0; b < 3; ++b) acc = acc + D.self[t][3 * a + b] * D.self[t][3 * b + a];
+            for (int e = 0; e < 3; ++e) {
+                const std::size_t tn = D.nb[t][e]; const int en = nbe[t][e];
+                for (int b = 0; b < 3; ++b) acc = acc + D.cpl[t][e][3 * a + b] * D.cpl[tn][en][3 * b + a];
+            }
+            s += acc.c[0];
+        }
+        D.diag2[t] = s / 3.0;
+    }
+    return D;
+}
+
+void CurvedDiracOperator::apply(const std::vector<cplx>& x, std::vector<cplx>& y) const {
+    y.assign(24 * N, cplx(0));
+    CBEM_OMP(omp parallel for schedule(static))
+    for (long it = 0; it < static_cast<long>(N); ++it) {
+        const std::size_t t = static_cast<std::size_t>(it);
+        Multivector z[3], zn[3][3];
+        for (int b = 0; b < 3; ++b) z[b] = load(x, 3 * t + b);
+        for (int e = 0; e < 3; ++e) for (int b = 0; b < 3; ++b) zn[e][b] = load(x, 3 * nb[t][e] + b);
+        for (int a = 0; a < 3; ++a) {
+            Multivector acc;
+            for (int b = 0; b < 3; ++b) acc = acc + self[t][3 * a + b] * z[b];
+            for (int e = 0; e < 3; ++e) for (int b = 0; b < 3; ++b) acc = acc + cpl[t][e][3 * a + b] * zn[e][b];
+            for (int q = 0; q < 8; ++q) y[24 * t + 8 * a + q] = acc.c[q];
+        }
+    }
+}
+
+std::vector<QuadraticMesh> CurvedTwoPortProblem::layer_surfaces(const QuadraticMesh& core_surface, const std::vector<Coating>& layers) {
+    std::vector<QuadraticMesh> S{core_surface}; real t = 0;
+    for (const Coating& c : layers) { t += c.thickness; S.push_back(offset_surface(core_surface, t)); }
+    return S;
+}
+
+CurvedTwoPortProblem::CurvedTwoPortProblem(const QuadraticMesh& core_surface, const Medium& core, const std::vector<Coating>& layers, real omega,
+                                           Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np, TwoPortOptions opt)
+    : outer_m_(outer), omega_(omega), opt_(opt) {
+    build({CurvedTwoPortBody{layer_surfaces(core_surface, layers), core, layers}}, hp, ep, np);
+}
+
+CurvedTwoPortProblem::CurvedTwoPortProblem(const std::vector<CurvedTwoPortBody>& bodies, real omega, Medium outer, HMatrixParams hp,
+                                           EntryParams ep, CurvedNearParams np, TwoPortOptions opt)
+    : outer_m_(outer), omega_(omega), opt_(opt) {
+    build(bodies, hp, ep, np);
+}
+
+void CurvedTwoPortProblem::setup_body(Body& Bd) {
+    Bd.L_in = Bd.lay.size();
+    Bd.N = Bd.S[0].size();
+    for (auto& s : Bd.S)
+        if (s.size() != Bd.N || s.flat.P.size() != Bd.S[0].flat.P.size()) throw std::invalid_argument("CurvedTwoPort: Flaechen mit verschiedener Topologie");
+    for (const Layer& Ly : Bd.lay) if (!(Ly.d > 0)) throw std::invalid_argument("CurvedTwoPort: Schichtdicke muss positiv sein");
+    // Unterteilung dicker Schichten nach der groessten Hauptkruemmung der Kernflaeche
+    if (opt_.split > 0) {
+        const real kmax = max_curvature(Bd.S[0]);
+        if (kmax > 0) {
+            const real dmax = opt_.split / kmax;
+            std::vector<QuadraticMesh> S2{Bd.S[0]}; std::vector<Layer> L2;
+            for (std::size_t l = 0; l < Bd.lay.size(); ++l) {
+                const int parts = std::max(1, static_cast<int>(std::ceil(Bd.lay[l].d / dmax - 1e-9)));
+                for (int q = 1; q <= parts; ++q) {
+                    Layer Ly; Ly.m = Bd.lay[l].m; Ly.d = Bd.lay[l].d / parts; L2.push_back(std::move(Ly));
+                    if (q == parts) { S2.push_back(Bd.S[l + 1]); continue; }
+                    QuadraticMesh Mq = Bd.S[l + 1]; const real a = real(q) / parts;       // lineare Interpolation aller Knoten
+                    for (std::size_t v = 0; v < Mq.flat.P.size(); ++v) Mq.flat.P[v] = Bd.S[l].flat.P[v] * (1 - a) + Bd.S[l + 1].flat.P[v] * a;
+                    for (std::size_t t = 0; t < Mq.size(); ++t) for (int e = 0; e < 3; ++e) Mq.mid[t][e] = Bd.S[l].mid[t][e] * (1 - a) + Bd.S[l + 1].mid[t][e] * a;
+                    Mq.flat.compute_geometry(); Mq.compute_geometry();
+                    S2.push_back(std::move(Mq));
+                }
+            }
+            Bd.S = std::move(S2); Bd.lay = std::move(L2);
+        }
+    }
+    Bd.L = Bd.lay.size();
+    const std::size_t N = Bd.N, L = Bd.L;
+    for (const auto& s : Bd.S) Bd.psi.push_back(curved_psi_matrices(s));
+    std::vector<std::vector<cplx>> P;
+    curved_transmission_blocks(Bd.S[0], Bd.psi[0], std::vector<Medium>(N, Bd.core), std::vector<Medium>(N, Bd.lay[0].m), Bd.Jc, P);
+    for (std::size_t l = 0; l < L; ++l) {
+        Layer& Ly = Bd.lay[l];
+        const Medium& above = l + 1 < L ? Bd.lay[l + 1].m : outer_m_;
+        std::vector<std::vector<cplx>> J;
+        curved_transmission_blocks(Bd.S[l + 1], Bd.psi[l + 1], std::vector<Medium>(N, Ly.m), std::vector<Medium>(N, above), J, P);
+        Ly.TJtop.resize(N);
+        for (std::size_t t = 0; t < N; ++t) Ly.TJtop[t] = matmul24(expand3(transfer(Bd.psi[l + 1][t], Bd.psi[l][t])), J[t]);
+        const Multivector iK = central(Ly.m.k(omega_, +1), Ly.m.k(omega_, -1)) * cplx(0, 1);
+        Ly.B = curved_dirac_operator(Bd.S[l], Bd.psi[l], iK, opt_.curvature ? 0.5 * Ly.d : 0.0);
+        // Spektralradius von B_G^2 (Potenziteration) fuer die Zahl der Pole: sigma_M >= 10 s_max, Rest linear in s
+        {
+            std::vector<cplx> x(24 * N), y, z;
+            for (std::size_t i = 0; i < x.size(); ++i) x[i] = cplx(std::sin(1.0 + 0.7 * i), std::cos(0.3 * i));
+            real lam = 0;
+            for (int itp = 0; itp < 30; ++itp) {
+                Ly.B.apply(x, z); Ly.B.apply(z, y);
+                real nx = 0, ny = 0; for (std::size_t i = 0; i < x.size(); ++i) { nx += std::norm(x[i]); ny += std::norm(y[i]); }
+                if (!(ny > 0)) break;
+                lam = std::sqrt(ny / nx); const real s = 1 / std::sqrt(ny);
+                for (std::size_t i = 0; i < x.size(); ++i) x[i] = y[i] * s;
+            }
+            Ly.smax = lam;
+        }
+        if (opt_.poles >= 0) Ly.M = opt_.poles;
+        else { const real q = Ly.d * std::sqrt(10 * Ly.smax) / pi; Ly.M = std::min(200, std::max(0, static_cast<int>(std::ceil((q - 1) / 2)))); }
+        real s2 = pi * pi / 8, s4 = std::pow(pi, 4) / 96;
+        for (int mm = 0; mm < Ly.M; ++mm) { const real o = 2 * mm + 1; Ly.sigma.push_back(std::pow(o * pi / Ly.d, 2)); s2 -= 1 / (o * o); s4 -= 1 / std::pow(o, 4); }
+        Ly.tail0 = (4 / Ly.d) * (Ly.d * Ly.d / (pi * pi)) * s2;
+        Ly.tail1 = (4 / Ly.d) * std::pow(Ly.d / pi, 4) * s4;
+        // Vorkonditionierer der Zeile l (g = 0): X_l = (T J)^{-1} (r_l + X_{l-1}). Ein lokaler Block von tanh(d B / 2) je
+        // Element (aus dem Diagonalblock von B_G) brachte keine Ersparnis (d = 0,2: 143 statt 134 Iterationen).
+        Ly.invTJ.resize(N);
+        for (std::size_t t = 0; t < N; ++t) Ly.invTJ[t] = inverse24(Ly.TJtop[t]);
+    }
+    // Zeile I: T_{0->L}; Vorkonditionierer (1/2 Phi_L + 1/2 T_{0->L} J_c)^{-1} mit Phi_1 = (TJ_1)^{-1}, Phi_l = (TJ_l)^{-1} Phi_{l-1}
+    Bd.T0L.resize(N); Bd.Sinv.resize(N);
+    for (std::size_t t = 0; t < N; ++t) {
+        Bd.T0L[t] = transfer(Bd.psi[0][t], Bd.psi[L][t]);
+        Blk Phi = Bd.lay[0].invTJ[t];
+        for (std::size_t l = 1; l < L; ++l) Phi = matmul24(Bd.lay[l].invTJ[t], Phi);
+        const Blk T = matmul24(expand3(Bd.T0L[t]), Bd.Jc[t]);
+        Blk Sc(576);
+        for (int i = 0; i < 576; ++i) Sc[i] = 0.5 * (Phi[i] + T[i]);
+        Bd.Sinv[t] = inverse24(Sc);
+    }
+}
+
+void CurvedTwoPortProblem::build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np) {
+    if (bodies.empty()) throw std::invalid_argument("CurvedTwoPort: keine Koerper");
+    for (auto& bd : bodies) {
+        if (bd.layers.empty() || bd.surfaces.size() != bd.layers.size() + 1)
+            throw std::invalid_argument("CurvedTwoPort: je Schicht eine Flaeche mehr als Schichten");
+        auto Bd = std::make_unique<Body>(); Bd->S = bd.surfaces; Bd->core = bd.core;
+        for (const Coating& c : bd.layers) { Layer Ly; Ly.m = c.medium; Ly.d = c.thickness; Bd->lay.push_back(std::move(Ly)); }
+        setup_body(*Bd);
+        B_.push_back(std::move(Bd));
+    }
+    Ntot_ = 0; for (auto& b : B_) { b->pre = Ntot_; Ntot_ += b->N; }
+    std::size_t off = 48 * Ntot_;
+    for (auto& b : B_) {
+        b->offXL = 24 * b->pre; b->offV = 24 * Ntot_ + 24 * b->pre;
+        b->offInt.clear(); for (std::size_t j = 1; j < b->L; ++j) { b->offInt.push_back(off); off += 24 * b->N; }
+    }
+    size_ = off;
+    std::vector<QuadraticMesh> outs; for (auto& b : B_) outs.push_back(b->S.back());
+    { std::vector<const TriangleMesh*> ps; for (auto& o : outs) ps.push_back(&o.flat); require_separated_all(ps, {}, "CurvedTwoPortProblem (Aussenflaechen)"); }
+    outer_all_ = merge_quadratic(outs);
+    auto add = [&](const QuadraticMesh& mesh, cplx k) -> const CurvedCauchyOperator* {
+        ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
+        hms_.push_back(std::make_unique<CurvedHMatrix>(*ents_.back(), hp));
+        cops_.push_back(std::make_unique<CurvedCauchyOperator>(mesh, *hms_.back()));
+        return cops_.back().get();
+    };
+    if (std::abs(outer_m_.chi) > 0) {
+        const CurvedCauchyOperator* p = add(outer_all_, outer_m_.k(omega_, +1)); const CurvedCauchyOperator* q = add(outer_all_, outer_m_.k(omega_, -1));
+        chops_.push_back(std::make_unique<ChiralCauchyOperator>(*p, *q)); E2_ = chops_.back().get();
+    } else E2_ = add(outer_all_, outer_m_.k(omega_));
+    std::vector<const BoundaryOperator*> inner; std::vector<std::size_t> begin{0};
+    for (auto& b : B_) {
+        const QuadraticMesh& mb = b->S[0];
+        if (std::abs(b->core.chi) > 0) {
+            const CurvedCauchyOperator* p = add(mb, b->core.k(omega_, +1)); const CurvedCauchyOperator* q = add(mb, b->core.k(omega_, -1));
+            chops_.push_back(std::make_unique<ChiralCauchyOperator>(*p, *q)); inner.push_back(chops_.back().get());
+        } else inner.push_back(add(mb, b->core.k(omega_)));
+        begin.push_back(begin.back() + 3 * b->N);                        // in Multivektoren (BlockDiagonalOperator)
+    }
+    if (B_.size() == 1) E1_ = inner[0];
+    else { E1bd_ = std::make_unique<BlockDiagonalOperator>(inner, begin); E1_ = E1bd_.get(); }
+}
+
+void CurvedTwoPortProblem::resolvent(const CurvedDiracOperator& B, const std::vector<cplx>& b, real sigma, std::vector<cplx>& x) const {
+    std::vector<cplx> tmp;
+    LinOp A = [&](const std::vector<cplx>& v, std::vector<cplx>& y) {
+        B.apply(v, tmp); B.apply(tmp, y);
+        for (std::size_t i = 0; i < v.size(); ++i) y[i] += sigma * v[i];
+    };
+    LinOp P = [&](const std::vector<cplx>& v, std::vector<cplx>& y) {
+        y.resize(v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) y[i] = v[i] / (sigma + B.diag2[i / 24]);
+    };
+    GmresResult g = gmres(A, b, x, &P, opt_.inner_tol, 60, 2000);
+    inner_its_ += g.iterations; ++inner_calls_;
+}
+
+void CurvedTwoPortProblem::apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const {
+    std::vector<cplx> t1, t2, x;
+    Ly.B.apply(w, t1); Ly.B.apply(t1, t2);                              // s w = B^2 w
+    gw.resize(w.size());
+    for (std::size_t i = 0; i < w.size(); ++i) gw[i] = Ly.tail0 * w[i] - Ly.tail1 * t2[i];
+    const real c = 4 / Ly.d;
+    for (int m = 0; m < Ly.M; ++m) {
+        resolvent(Ly.B, w, Ly.sigma[m], x);
+        for (std::size_t i = 0; i < w.size(); ++i) gw[i] += c * x[i];
+    }
+}
+
+void CurvedTwoPortProblem::apply(const std::vector<cplx>& x, std::vector<cplx>& y) const {
+    const std::size_t Nt = Ntot_;
+    std::vector<cplx> XL(x.begin(), x.begin() + 24 * Nt), V(24 * Nt), E2X, E1V;
+    for (const auto& bp : B_) {                                             // Kernspur v = J_c X_0
+        const Body& Bd = *bp;
+        std::vector<cplx> X0(x.begin() + Bd.offV, x.begin() + Bd.offV + 24 * Bd.N), v;
+        curved_block_apply(Bd.Jc, X0, v);
+        std::copy(v.begin(), v.end(), V.begin() + 24 * Bd.pre);
+    }
+    E2_->apply(XL, E2X); E1_->apply(V, E1V);
+    y.assign(size_, cplx(0));
+    for (const auto& bp : B_) {                                             // Zeile I
+        const Body& Bd = *bp;
+        std::vector<cplx> W(V.begin() + 24 * Bd.pre, V.begin() + 24 * (Bd.pre + Bd.N)), TW;
+        for (std::size_t i = 0; i < W.size(); ++i) W[i] -= E1V[24 * Bd.pre + i];
+        apply_transfer(Bd.T0L, W, TW);
+        for (std::size_t i = 0; i < 24 * Bd.N; ++i) { const std::size_t g = 24 * Bd.pre + i; y[g] = 0.5 * (XL[g] + E2X[g]) + 0.5 * TW[i]; }
+    }
+    for (const auto& bp : B_) {                                             // Zweitor-Zeilen
+        const Body& Bd = *bp; const std::size_t N = Bd.N, L = Bd.L;
+        auto part = [&](std::size_t j) { const std::size_t o = Bd.pos(j); return std::vector<cplx>(x.begin() + o, x.begin() + o + 24 * N); };
+        std::vector<cplx> Xprev = part(0), ut, ub, z(24 * N), Bz, gBz;
+        for (std::size_t l = 1; l <= L; ++l) {
+            const Layer& Ly = Bd.lay[l - 1];
+            const std::vector<cplx> Xl = part(l);
+            curved_block_apply(Ly.TJtop, Xl, ut);
+            ub = Xprev;
+            for (std::size_t i = 0; i < z.size(); ++i) z[i] = ut[i] + ub[i];
+            Ly.B.apply(z, Bz);
+            apply_g(Ly, Bz, gBz);
+            const std::size_t o = Bd.row(l);
+            for (std::size_t i = 0; i < 24 * N; ++i) y[o + i] = ut[i] - ub[i] - gBz[i];
+            Xprev = Xl;
+        }
+    }
+}
+
+void CurvedTwoPortProblem::precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const {
+    y.assign(x.size(), cplx(0));
+    for (const auto& bp : B_) {
+        const Body& Bd = *bp; const std::size_t L = Bd.L;
+        CBEM_OMP(omp parallel for schedule(static))
+        for (long it = 0; it < static_cast<long>(Bd.N); ++it) {
+            const std::size_t t = static_cast<std::size_t>(it);
+            cplx c[24], tmp[24], v[24], X[24], r0[24];
+            // c_L bei X_0 = 0: c_1 = TJ_1^{-1} r_1, c_l = TJ_l^{-1} (r_l + c_{l-1})
+            for (std::size_t l = 1; l <= L; ++l) {
+                const cplx* rl = &x[Bd.row(l) + 24 * t];
+                for (int i = 0; i < 24; ++i) tmp[i] = rl[i] + (l == 1 ? cplx(0) : c[i]);
+                mv24(Bd.lay[l - 1].invTJ[t], tmp, c);
+            }
+            for (int i = 0; i < 24; ++i) r0[i] = x[Bd.row(0) + 24 * t + i] - 0.5 * c[i];
+            mv24(Bd.Sinv[t], r0, v);
+            for (int i = 0; i < 24; ++i) y[Bd.pos(0) + 24 * t + i] = v[i];
+            for (int i = 0; i < 24; ++i) X[i] = v[i];                       // u_bot der Schicht 1 = X_0
+            for (std::size_t l = 1; l <= L; ++l) {                          // X_l = TJ_l^{-1} (r_l + X_{l-1})
+                const cplx* rl = &x[Bd.row(l) + 24 * t];
+                for (int i = 0; i < 24; ++i) tmp[i] = rl[i] + X[i];
+                mv24(Bd.lay[l - 1].invTJ[t], tmp, X);
+                for (int i = 0; i < 24; ++i) y[Bd.pos(l) + 24 * t + i] = X[i];
+            }
+        }
+    }
+}
+
+LayeredResult CurvedTwoPortProblem::solve_rhs(const std::vector<cplx>& ba, const SolveOptions& o) const {
+    if (ba.size() != 24 * Ntot_) throw std::invalid_argument("CurvedTwoPortProblem::solve_rhs: rechte Seite der Laenge 24 N (Aussenflaechen) erwartet");
+    std::vector<cplx> b(size_, cplx(0)); std::copy(ba.begin(), ba.end(), b.begin());
+    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { apply(x, y); };
+    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { precondition(x, y); };
+    LayeredResult r; GmresResult g = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
+    r.iterations = g.iterations; r.residual = g.rel_residual;
+    return r;
+}
+
+LayeredResult CurvedTwoPortProblem::solve_plane_wave(const Vec3& d0, const CVec3& p, const SolveOptions& o) const {
+    const Vec3 d = d0 / norm(d0);
+    const PlaneWaveIncidence inc = plane_wave_incidence(outer_m_, omega_, d, p);
+    const auto b = project_plane_wave_curved(outer_all_, inc.k, outer_m_.eps, d, p);
+    LayeredResult r = solve_rhs(b, o);
+    std::vector<cplx> hs(b.size()); for (std::size_t i = 0; i < hs.size(); ++i) hs[i] = r.h[i] - b[i];
+    const std::vector<cplx> hc = helicity_part(hs, inc.proj);
+    r.sigma_ext = extinction_cross_section_curved(outer_all_, hc, inc.k, outer_m_.eps, d, p);
+    r.forward = forward_amplitude_curved(outer_all_, hc, inc.k, outer_m_.eps, d, p);
+    return r;
+}
+
+double CurvedTwoPortProblem::hmatrix_bytes() const { double b = 0; for (auto& h : hms_) b += h->stats().bytes(); return b; }
+
+}  // namespace cbem

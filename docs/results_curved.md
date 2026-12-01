@@ -1450,7 +1450,7 @@ API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)
 `curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
 nicht gelaufen.
 
-**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75).
+**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75; Zweitor seit v0.76).
 
 ## Chirale dünne Schichten (v0.75)
 
@@ -1479,3 +1479,78 @@ Der Fehler fällt linear mit d; bei d = 0,002 ist CD/d = 0,1001 (f = 0) bzw. 0,1
 chiralem Wasser (χ = 0,05) als Außenraum hat eine achirale Glasschicht von 0,01 eine Wirkung mit +1,8 % Fehler, wie in
 Vakuum; eine Schicht aus dem Außenmedium selbst wirkt nicht (2·10⁻¹⁵). Testteil `test_curved_layered` (13) und
 Python-Prüfung geschrieben, noch nicht gelaufen.
+
+## Zweitor auf gekrümmten Elementen (v0.76)
+
+Die exakte Formulierung geschichteter Körper (v0.62) braucht bei dünnen Schichten die teure Nahquadratur zwischen dicht
+übereinanderliegenden Flächen (v0.63: d = 0,01 noch 80–160 s Aufbau); die Näherung erster Ordnung (v0.73) gilt nur für
+d ≪ h. Das Zweitor der ebenen Elemente (v0.19, `docs/results_coated.md`) löst beides: E₂ wirkt nur auf der Außenfläche, E₁
+nur auf der Kernfläche, jede Schicht ist eine lokale Beziehung zwischen den Spuren an ihren Rändern. `CurvedTwoPortProblem`
+überträgt es auf quadratische Elemente mit unstetig linearen Dichten.
+
+**Formulierung.** Flächen Γ₀ (Kern) … Γ_L (außen) gleicher Topologie; gleiche Parameter (u, v) entsprechen sich. Unbekannt
+sind die Außenspur X_L, für 0 ≤ l < L die Spur X_l im Medium oberhalb von Γ_l (X₀ auf der Schichtseite der Kernfläche).
+
+  Zeile I (Basis von Γ_L):  ½(1 + E₂)X_L + ½T_{0→L}(1 − E₁)J_G X₀ = b,
+  Zeile l (Basis von Γ_{l−1}):  u_oben − u_unten = tanh(dB_G/2)(u_oben + u_unten),  u_oben = T_{l→l−1} J_G X_l,  u_unten = X_{l−1}.
+
+T_{a→b} = S_b^{−T}S_a^T bildet die Koeffizienten einer Funktion von der ψ-Basis einer Fläche in die der anderen ab (gleiche
+Funktionswerte über gleichen Parametern, Galerkin-Projektion). Die Schichtbeziehung ist u_oben = e^{dB}u_unten mit dem Erzeuger
+∂_νF = BF, B = n(iK − D^{(ν)}), in der beschränkten Form mit tanh; tanh(dB/2) = g(B²)B,
+g(s) = Σ_m (4/d)/(s + σ_m), σ_m = ((2m+1)π/d)², einige Pole mit dünnbesetzten Resolventen (B_G² + σ_m)⁻¹ (GMRES, Jacobi je
+Element), der Rest linear in s.
+
+- **B_G** ist die Galerkin-Projektion von B auf der unteren Fläche jeder Schicht, ausgewertet auf der Parallelfläche in der
+  Schichtmitte: D^{(ν)} = Σ t^j(ν)∂_j mit der dualen Basis zu X_i + νn_i, also (1 + νS)⁻¹D, exakt aus der quadratischen
+  Geometrie. Kantenterme der zentralen Flussform wie bei den dünnen Schichten (v0.73): ∫ψ_a nD z = gebrochen + ½Σ∮ψ_a n W ν_K
+  (z_Nachbar − z_eigen) ds, W = (1 + νS)⁻¹. Die 24 × 24-Blöcke sind Linksmultiplikationen mit Multivektoren und werden als
+  3 × 3 Multivektoren gespeichert (eigener Block und je Kante einer zum Nachbarn).
+- **s = B_G²** statt eines eigenen Laplace-Operators (ebene Elemente: s = −K² − Δ_Γ): Auf gekrümmten Flächen gilt
+  B² = −K² − Δ nicht exakt, und tanh(dB_G/2) bleibt eine Funktion eines einzigen Operators. Für d → 0 ist tanh(dB_G/2) →
+  (d/2)B_G, die Näherung erster Ordnung in Trapezform.
+- **Kernspur über J_G vor E₁** (wie bei T₁), nicht über die Inverse der Projektion. Der erste Entwurf nahm die Kernspur v als
+  Unbekannte und u_unten = J_G v; an Gold (hoher Kontrast, die Normale dreht sich im Element) wich die neutrale Schicht
+  d = 0,001 dann um 8·10⁻⁴ vom homogenen Körper ab, mit X₀ auf der Schichtseite um 2,6·10⁻⁵.
+- **Unterteilung** dicker Schichten wie bei den ebenen Elementen (`TwoPortOptions.split`, Voreinstellung 0,1/κ_max),
+  Zwischenflächen durch lineare Interpolation aller Knoten.
+- **Vorkonditionierung:** lokaler Teil je Element (E = 0, g = 0) exakt invertiert, durch Einsetzen entlang der Schichtkette und
+  eine 24 × 24-Inverse für Zeile I.
+
+**Erzeuger gegen die Normalableitung einer ebenen Welle** (k = 1,5, Einheitskugel): stark (Koeffizienten) 12,5 % / 6,4 % bei
+320 / 1 280 Elementen, Ordnung 1 – die Ableitung stückweise linearer Funktionen verliert eine Ordnung; in der Galerkin-Form
+⟨G, B_G F⟩ mit einer zweiten ebenen Welle 5,6·10⁻⁵ / 3,8·10⁻⁶, Ordnung 3,9.
+
+**Genauigkeit** (Goldkern ε = −11 + 1,2i, Radius 1, ωa = 0,5, 320 Elemente je Fläche, konzentrische Kugeln, Toleranz 10⁻¹⁰,
+Apple M, `test_curved_twoport` und Prüfprogramme; exakte Werte wie `test_twoport`):
+
+| Fall | Ergebnis | Iterationen |
+|---|---|---:|
+| neutrale Schicht d = 0,001 gegen homogen | 2,6·10⁻⁵ | 46 (homogen 46) |
+| Glas d = 0,05 | +0,095 % (720 Elemente: +0,036 %) | 61 |
+| Glas d = 0,2, zwei Teilschichten | +0,060 % | 134 (Toleranz 10⁻⁶: 82) |
+| Glas d = 0,3, ungeteilt / drei Teilschichten | +0,91 % / −0,009 % | 101 / 197 |
+| Glas d = 0,01 gegen Näherung erster Ordnung (v0.73) | 2,1·10⁻⁴ | – |
+| Oxid 0,03 + Glas 0,03 | +0,17 % | 62 |
+| chirale Schale χ = 0,1, d = 0,05: CD | −0,46 %, Spiegelsymmetrie 3,6·10⁻⁸ | – |
+| chirale Schicht auf Abstandshalter: CD | −0,31 % | – |
+| Glas 0,1 als eine bzw. zwei Schichten | 2,1·10⁻⁴ | – |
+| zwei Körper im Abstand 80 (180 Elemente) | additiv auf 1,3·10⁻³ | – |
+
+Die ebenen Zweitor-Elemente liegen bei 1–2 % (n = 6). Bei d = 0,05 fällt der Fehler mit dem Netz (+0,095 → +0,036 %), feinere
+Unterteilung ändert ihn kaum (+0,095 %), vier statt einem Pol gar nicht: Er ist Diskretisierung. Bei d = 0,2 ist er
+Modellfehler der Mittelpunktsregel je Teilschicht (O(d³)): ungeteilt +0,29 %, zwei Teilschichten +0,060 %, vier +0,031 %. Die
+Entwicklung D − νD_S erster Ordnung statt (1 + νS)⁻¹D ergab bei zwei Teilschichten +0,16 % (720 Elemente +0,19 %, keine
+Konvergenz) – die exakte Parallelfläche kostet nichts.
+
+**Iterationen.** Jede Teilschicht kostet Iterationen (d = 0,2 mit 1 / 2 / 4 Teilschichten: 95 / 134 / 165 bei 10⁻¹⁰). Ohne Pole
+(g nur linear in s, keine inneren Lösungen) sind es 119 statt 134: Die inneren GMRES-Läufe sind nicht die Ursache. Ein lokaler
+Block von tanh(dB/2) je Element im Vorkonditionierer (aus dem Diagonalblock von B_G) half nicht (143 statt 134). Bei der
+üblichen Toleranz 10⁻⁶ sind es 82. Offen: ein Vorkonditionierer, der die Kopplung über die Schichten kennt.
+
+**Kosten.** Zwei H-Matrizen wie beim homogenen Körper mit zwei getrennten Flächen, keine Nahquadratur zwischen den Flächen; B_G
+und die Resolventen sind dünnbesetzt (Spektralradius von B_G etwa 28 bei 320 Elementen, ein Pol bis d = 0,2). Zeiten auf dem
+Linux-Rechner sind noch zu messen, ebenso der Vergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05.
+
+Python: `CurvedTwoPortProblem`, `CurvedTwoPortBody` (`docs/python.md`). Die Außenspur (`exterior_trace`) arbeitet mit
+`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht, Dipole und Kräfte mit Quellen in der Schicht
+gibt es im Zweitor noch nicht.
