@@ -1,8 +1,8 @@
 # Arbeitsanweisung: CliffordBem v0.64–v0.75 auf dem Linux-Server prüfen, messen und als Pull Request abschließen
 
 Du arbeitest auf dem Linux-Server mit vielen Kernen und genug Speicher, auf dem auch frühere Laufzeitmessungen des
-Projekts entstanden sind. Diese Datei liegt im Repository im Wurzelverzeichnis (`ARBEITSANWEISUNG_SERVER.md`) auf dem Branch
-`v0.75-chirale-duennschicht`. Lies sie ganz, bevor du etwas anlegst oder startest. Sie ist in sich vollständig; außer ihr
+Projekts entstanden sind. Diese Datei liegt im Repository im Wurzelverzeichnis (`ARBEITSANWEISUNG_SERVER.md`) auf `main`.
+Lies sie ganz, bevor du etwas anlegst oder startest. Sie ist in sich vollständig; außer ihr
 brauchst du nur das Repository und seine `CLAUDE.md`.
 
 Du hast Zugriff auf GitHub (`git`, `gh`). Prüfe zu Beginn `gh auth status`.
@@ -11,7 +11,7 @@ Du hast Zugriff auf GitHub (`git`, `gh`). Prüfe zu Beginn `gh auth status`.
 
 ## 0. Kurzfassung
 
-Auf dem Branch `v0.75-chirale-duennschicht` liegen zwölf neue Versionen (v0.64–v0.75). Sie entstanden auf einem Mac mit
+Auf `main` liegen zwölf neue Versionen (v0.64–v0.75), auf Wunsch des Nutzers **vor** dem Linux-Test gemergt. Sie entstanden auf einem Mac mit
 8 GB RAM, der für lange Testläufe und Zeitmessungen nicht taugt.
 
 - **v0.64–v0.69** sind dort vollständig getestet (volle Suite 31/31 bei v0.69).
@@ -41,7 +41,7 @@ sind wertlos.
    - Ctest immer mit `OMP_NUM_THREADS=1`: Einige Tests vergleichen bitgenau.
    - „Erst messen, dann bauen“; bestehende Pfade nicht verändern.
 2. **Nichts direkt auf `main` committen, keine History umschreiben** (kein `--force`, kein `rebase` bereits
-   gepushter Commits). Alles kommt als neue Commits auf `v0.75-chirale-duennschicht`.
+   gepushter Commits). Alles kommt als neue Commits auf den Arbeitsbranch `server-pruefung-v0.75`, den du von `main` abzweigst.
 3. **Keine Toleranz lockern, ohne die Ursache verstanden zu haben.** Wer eine Grenze ändert, schreibt die gemessenen Werte
    und die Begründung in den Testkommentar und in den Bericht. Abschnitt 3.4 regelt das genau.
 4. **Lange Läufe im Hintergrund** mit Protokolldatei, wie in `CLAUDE.md` beschrieben (`setsid nohup … > log 2>&1 &`).
@@ -57,7 +57,8 @@ sind wertlos.
 
 ### 2.1 Repository und Branch
 
-`github.com/PhotonPower/CliffordBem`, Branch **`v0.75-chirale-duennschicht`**, zwölf Commits über `main` (`47eb0ca`):
+`github.com/PhotonPower/CliffordBem`, Branch **`main`**. Die zwölf Commits über `47eb0ca` kamen mit dem Branch `v0.75-chirale-duennschicht` per Merge auf
+`main` (ungetestet für v0.70–v0.75):
 
 | Commit | Version | Inhalt | Teststand vom Mac |
 |---|---|---|---|
@@ -75,8 +76,8 @@ sind wertlos.
 | `ad41581` | v0.75 | Chirale dünne Schichten erster Ordnung | **nur Prüfprogramm** |
 
 Ältere Branches (`v0.64-point-aca`, `v0.66-innenfelder`, `v0.69-chirale-dipole`, `v0.70-chiraler-aussenraum`,
-`v0.71-kraefte-dipol`, `v0.72-chirale-dipolkraft`, `v0.73-duennschicht-gekruemmt`, `v0.74-innenfelder-eben`) sind
-Vorstufen ohne Abzweigung. Arbeite nur auf `v0.75-chirale-duennschicht`. Falls du schon nach einer älteren Anweisung auf
+`v0.71-kraefte-dipol`, `v0.72-chirale-dipolkraft`, `v0.73-duennschicht-gekruemmt`, `v0.74-innenfelder-eben`, `v0.75-chirale-duennschicht`)
+sind Vorstufen ohne Abzweigung und vollständig in `main` enthalten. Arbeite nur auf `server-pruefung-v0.75`. Falls du schon nach einer älteren Anweisung auf
 einem davon gearbeitet hast, übernimm deine Commits mit `git merge` oder `git cherry-pick`.
 
 ### 2.2 Hintergrund zum Lesen
@@ -107,7 +108,7 @@ einem davon gearbeitet hast, übernimm deine Commits mit `git merge` oder `git c
 ### 3.1 Umgebung und Bau
 
 ```bash
-git fetch origin && git checkout v0.75-chirale-duennschicht && git pull
+git fetch origin && git checkout main && git pull && git checkout -b server-pruefung-v0.75
 python3 -m venv ~/venv-cbem && . ~/venv-cbem/bin/activate
 pip install pybind11 numpy scipy pybind11-stubgen mypy
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCBEM_BUILD_PYTHON=ON \
@@ -310,14 +311,14 @@ Commit: `Messung: Loesen gekruemmter Elemente` (Prototyp und Doku).
 ## 7. Phase E: Abschluss
 
 ```bash
-git push origin v0.75-chirale-duennschicht
-gh pr create --base main --head v0.75-chirale-duennschicht \
-  --title "v0.64-v0.75: ACA auf Quadraturpunkten, Nahfeld, Innenfelder, Dipole und Kraefte geschichteter Koerper, chirale Dipole, duenne Schichten, Typ-Stubs" \
+git push -u origin server-pruefung-v0.75
+gh pr create --base main --head server-pruefung-v0.75 \
+  --title "Linux-Pruefung v0.64-v0.75: Testlauf, Korrekturen, Messungen ACA auf Quadraturpunkten und Loesen" \
   --body-file pr.md
 ```
 
 Die PR-Beschreibung (`pr.md`) enthält:
-1. eine Übersicht der zwölf Versionen in je einer Zeile,
+1. eine Übersicht deiner Commits (Korrekturen, Grenzen, Messungen, Doku) in je einer Zeile,
 2. die Testergebnisse auf Linux (Suite, erste Läufe der Teile 10–13 und `test_layered` 6 mit den gemessenen Werten,
    geänderte Grenzen mit Begründung, Fehlerbehebungen),
 3. die Tabellen aus Phase B und C und die Entscheidung zu `point_aca`,
