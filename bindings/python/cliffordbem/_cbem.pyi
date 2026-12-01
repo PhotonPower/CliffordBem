@@ -2099,10 +2099,34 @@ class CurvedTwoPortProblem:
         """
         Zahl der Schichten nach der Unterteilung
         """
+    def locate(self, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64]) -> numpy.typing.NDArray[numpy.int32]:
+        """
+        Gebiet je Punkt: 0 aussen, region_base(b) Kern, region_base(b) + 1 + i Schicht i
+        """
+    @typing.overload
+    def near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], d: _Vec3Like, p: _CVec3Like, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
+        """
+        Gesamtfeld an beliebigen Punkten, auch in Kern und Schichten (ebene Welle; dict wie exterior_near_field_curved und 'region')
+        """
+    @typing.overload
+    def near_field(self, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], incident: IncidentField, points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> dict:
+        """
+        dasselbe fuer ein einfallendes Feld des Kerns; b = Spur auf exterior_mesh
+        """
     def poles(self, l: typing.SupportsInt | typing.SupportsIndex = 0, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
         ...
     def precondition(self, x: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128]) -> numpy.typing.NDArray[numpy.complex128]:
         ...
+    def region_base(self, b: typing.SupportsInt | typing.SupportsIndex = 0) -> int:
+        """
+        Gebiet des Kerns von Koerper b
+        """
+    def region_medium(self, r: typing.SupportsInt | typing.SupportsIndex) -> Medium:
+        ...
+    def region_representation(self, region: typing.SupportsInt | typing.SupportsIndex, h: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], points: typing.Annotated[numpy.typing.ArrayLike, numpy.float64], options: NearFieldOptions = ...) -> numpy.typing.NDArray[numpy.complex128]:
+        """
+        Cauchy-Darstellung von Kern oder Schicht (M x 8); ausserhalb des Gebiets null bis auf Diskretisierungs- und Modellfehler
+        """
     def solve_plane_wave(self, d: _Vec3Like, p: _CVec3Like, options: SolveOptions = ...) -> LayeredResult:
         ...
     def solve_rhs(self, b: typing.Annotated[numpy.typing.ArrayLike, numpy.complex128], options: SolveOptions = ...) -> LayeredResult:
@@ -2129,6 +2153,9 @@ class CurvedTwoPortProblem:
         ...
     @property
     def mean_inner_iterations(self) -> float:
+        ...
+    @property
+    def regions(self) -> int:
         ...
     @property
     def unknowns(self) -> int:

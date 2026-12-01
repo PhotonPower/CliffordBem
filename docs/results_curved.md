@@ -1554,5 +1554,37 @@ der Zeitvergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05
 fremde Last (der Linux-Rechner ist ein Mehrbenutzer-Rechner).
 
 Python: `CurvedTwoPortProblem`, `CurvedTwoPortBody` (`docs/python.md`). Die Außenspur (`exterior_trace`) arbeitet mit
-`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht, Dipole und Kräfte mit Quellen in der Schicht
-gibt es im Zweitor noch nicht.
+`exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht seit v0.77, Dipole und Kräfte mit Quellen in
+der Schicht gibt es im Zweitor noch nicht.
+
+## Felder in Kern und Schichten des Zweitors (v0.77)
+
+Das Zweitor kennt die Spuren auf allen Grenzflächen; damit ist das Feld jedes inneren Gebiets seine Cauchy-Darstellung im
+Medium des Gebiets, wie bei der exakten Formulierung (v0.66): im Kern −n mit der Kernspur J_G X₀ auf Γ₀, in einer Schicht +n mit
+der Spur X auf ihrer unteren und −n mit J_G X auf ihrer oberen Grenzfläche (J_G vom Medium darüber in die Schicht); chirale
+Gebiete je Helizität mit k_±. Teilschichten der Unterteilung gehören zu ihrer Eingabeschicht, die Darstellung nimmt die
+Grenzflächen der Eingabeschicht. Gebiete: 0 außen, je Körper der Kern (`region_base(b)`) und die Eingabeschichten von innen nach
+außen. `too_close` gilt nur an Grenzflächen; zunächst markierte es auch die Zwischenflächen der Unterteilung (Glasschale 0,2:
+Punkte bei r = 1,1 lagen genau auf der Zwischenfläche).
+
+Anders als in der exakten Formulierung erzwingt das Zweitor die Calderón-Bedingung einer Schicht nicht als eigene Gleichung,
+sondern über die Zweitor-Beziehung; das Nullfeld der Darstellung außerhalb ihres Gebiets misst daher auch den Modellfehler.
+
+**Referenz:** `tools/mie_nearfield.py` rechnet jetzt auch innerhalb geschichteter Kugeln (`fields_layered_inside`): je Schicht
+und Mode die Radialfunktion γ F_l(k_l r)/(kr) mit F_l = C_l ψ + D_l χ aus derselben Rekursion wie `mie_coated.coeffs_layered`,
+γ aus dem Anschluss an das Außenfeld. Eine Schicht ergibt `fields_inside` (3·10⁻¹⁶); E_t und H_t sind an beiden Grenzflächen
+eines Goldkerns mit Glasschale stetig (≤ 3·10⁻⁹).
+
+**Prüfung** (`test_curved_twoport` (9); ωa = 0,5, zirkular polarisiert, Wasser außen; |E|² und Chiralität gegen Mie):
+
+| Fall | 320 Elemente je Fläche | 720 Elemente je Fläche | exakte Formulierung (720) |
+|---|---:|---:|---:|
+| Goldkern, Schicht aus Wasser d = 0,05: Kern | 0,26 % | 0,057 % | (v0.66 homogen: < 1 % / < 0,3 %) |
+| Goldkern, Glasschale 1–1,2: Kern | 0,19 % | 0,12 % | 0,03 % |
+| Schale (r = 1,1, 0,1 von beiden Flächen) | 3,8 % | 0,97 % | 0,23 % |
+| außen (r = 1,6) | 0,09 % | 0,11 % | 0,01 % |
+| Nullfeld Kern / Schale | 2,7·10⁻³ / 2,2·10⁻⁴ | 5,9·10⁻⁴ / 1,5·10⁻⁴ | – |
+
+In der Schale konvergiert das Feld mit dem Netz (Faktor 3,9 von 320 auf 720 Elemente); bei 720 Elementen liegt das Zweitor um
+etwa 0,1 % neben der exakten Formulierung, wie sein Fehler in σ_ext (d = 0,2: +0,06 %). In dünnen Schichten (d ≪ h) ist
+fast jeder Punkt `too_close`: Die Darstellung braucht Abstand der Größenordnung h von beiden Flächen.

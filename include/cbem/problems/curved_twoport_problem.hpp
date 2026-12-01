@@ -48,6 +48,8 @@
 #include "cbem/problems/curved_problem.hpp"
 #include "cbem/problems/layered_problem.hpp"
 #include "cbem/problems/twoport_layer_problem.hpp"
+#include "cbem/sources/curved_near_field.hpp"
+#include "cbem/sources/incident_field.hpp"
 
 namespace cbem {
 
@@ -86,6 +88,26 @@ public:
     const QuadraticMesh& exterior_mesh() const { return outer_all_; }
     std::vector<cplx> exterior_trace(const std::vector<cplx>& h) const { return std::vector<cplx>(h.begin(), h.begin() + 24 * Ntot_); }
     const Medium& exterior_medium() const { return outer_m_; }
+    // Felder in Kernen und Schichten (v0.77). Gebiete: 0 Aussenraum, je Koerper b der Kern und die Eingabeschichten von innen
+    // nach aussen (Teilschichten der Unterteilung gehoeren zu ihrer Eingabeschicht): Kern = region_base(b), Schicht i =
+    // region_base(b) + 1 + i. Das Feld eines inneren Gebiets ist die Cauchy-Darstellung aus den Spuren auf seinem Rand im Medium
+    // des Gebiets (chiral je Helizitaet): Kern -n mit J_G X_0 auf Gamma_0; Schicht +n mit der Spur X auf ihrer unteren Flaeche und
+    // -n mit J_G X auf ihrer oberen (Medium darueber -> Schicht). Das Zweitor erzwingt die Calderon-Bedingung der Schicht nicht
+    // direkt; das Nullfeld der Darstellung ausserhalb der Schicht misst daher auch den Modellfehler. Im Aussenraum wie
+    // exterior_near_field_curved. too_close: naeher als 2 % der Elementgroesse oder als die Woelbung an irgendeiner Flaeche
+    // (in duennen Schichten fast ueberall: die Darstellung braucht Abstand der Groessenordnung h von beiden Flaechen).
+    int regions() const { return static_cast<int>(region_medium_.size()); }
+    int region_base(std::size_t b = 0) const { return B_[b]->rbase; }
+    const Medium& region_medium(int r) const { return region_medium_.at(static_cast<std::size_t>(r)); }
+    std::vector<int> locate(const std::vector<Vec3>& pts) const;
+    std::vector<Multivector> region_representation(int r, const std::vector<cplx>& h, const std::vector<Vec3>& pts,
+                                                   const NearFieldOptions& opt = curved_near_field_options()) const;
+    // be: Spur des einfallenden Feldes auf exterior_mesh(); region: Gebiet je Punkt
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                           const std::vector<Vec3>& pts, const NearFieldOptions& opt = curved_near_field_options(),
+                                           std::vector<int>* region = nullptr) const;
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const Vec3& d, const CVec3& p, const std::vector<Vec3>& pts,
+                                           const NearFieldOptions& opt = curved_near_field_options(), std::vector<int>* region = nullptr) const;
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     void precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     std::size_t size() const { return size_; }
@@ -111,6 +133,9 @@ private:
         std::vector<std::vector<cplx>> Jc;                          // J_G auf Gamma_0 (m_1 -> m_0): Kernspur v = J_c X_0
         std::vector<std::vector<cplx>> Sinv;                        // Vorkonditionierer Zeile I (24 x 24)
         std::size_t N = 0, L = 0, L_in = 0, pre = 0;
+        std::vector<std::size_t> in_lo, in_hi;                     // je Eingabeschicht untere / obere Flaeche (nach Unterteilung)
+        std::vector<std::size_t> sub2in;                            // Teilschicht j (1..L) -> Eingabeschicht (Index j)
+        int rbase = 1;                                              // Gebiet des Kerns
         std::size_t offXL = 0, offV = 0; std::vector<std::size_t> offInt;
         std::size_t pos(std::size_t j) const { return j == L ? offXL : j == 0 ? offV : offInt[j - 1]; }
         std::size_t row(std::size_t l) const { return l == 0 ? offXL : l == 1 ? offV : offInt[l - 2]; }
@@ -122,6 +147,7 @@ private:
     std::vector<std::unique_ptr<Body>> B_;
     std::size_t Ntot_ = 0, size_ = 0;
     Medium outer_m_;
+    std::vector<Medium> region_medium_;
     real omega_;
     TwoPortOptions opt_;
     QuadraticMesh outer_all_;

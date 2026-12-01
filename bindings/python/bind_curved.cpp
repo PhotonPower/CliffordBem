@@ -502,6 +502,37 @@ d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen 
                  return to_numpy(P.exterior_trace(hv));
              }, "h"_a, "Gesamtspur auf exterior_mesh (fuer exterior_near_field_curved und die Kraftfunktionen)")
         .def_property_readonly("exterior_medium", &CurvedTwoPortProblem::exterior_medium)
+        // Felder in Kern und Schichten (v0.77)
+        .def("near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, d, p, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "d"_a, "p"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld an beliebigen Punkten, auch in Kern und Schichten (ebene Welle; dict wie exterior_near_field_curved und 'region')")
+        .def("near_field", [](const CurvedTwoPortProblem& P, const CArr& h, const CArr& b, const IncidentField& inc, const RArr& pts,
+                              const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto bv = to_trace24(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, bv, inc, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "dasselbe fuer ein einfallendes Feld des Kerns; b = Spur auf exterior_mesh")
+        .def("region_representation", [](const CurvedTwoPortProblem& P, int region, const CArr& h, const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.size() / 24, "h"); auto x = to_points(pts);
+                 return multivectors_to_numpy(nogil([&] { return P.region_representation(region, hv, x, o); }));
+             }, "region"_a, "h"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Cauchy-Darstellung von Kern oder Schicht (M x 8); ausserhalb des Gebiets null bis auf Diskretisierungs- und Modellfehler")
+        .def("locate", [](const CurvedTwoPortProblem& P, const RArr& pts) {
+                 auto x = to_points(pts);
+                 const auto reg = nogil([&] { return P.locate(x); });
+                 return py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+             }, "points"_a, "Gebiet je Punkt: 0 aussen, region_base(b) Kern, region_base(b) + 1 + i Schicht i")
+        .def_property_readonly("regions", &CurvedTwoPortProblem::regions)
+        .def("region_base", &CurvedTwoPortProblem::region_base, "b"_a = 0, "Gebiet des Kerns von Koerper b")
+        .def("region_medium", &CurvedTwoPortProblem::region_medium, "r"_a)
         .def("apply", [](const CurvedTwoPortProblem& P, const CArr& x) {
             return apply_checked(P.size(), x, [&](const std::vector<cplx>& a, std::vector<cplx>& y) { P.apply(a, y); });
         }, "x"_a)

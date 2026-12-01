@@ -807,6 +807,17 @@ def test_curved_twoport():
     assert np.isclose(cb.extinction_cross_section_curved(T.exterior_mesh, he - b, 0.5, 1.0, Z, X), r.sigma_ext)
     x = np.ones(T.unknowns, dtype=complex)
     assert T.apply(x).shape == x.shape and T.precondition(x).shape == x.shape
+    # Felder in Kern und Schicht (v0.77): Gebiete, Aussenpunkt wie exterior_near_field_curved, Nullfeld des Kerns aussen
+    pts = np.array([[0.3, 0.0, 0.0], [0.0, 0.0, 1.1], [0.0, 0.0, 2.0]])
+    assert T.regions == 3 and T.region_base() == 1 and T.region_medium(2).eps == 2.25
+    assert list(T.locate(pts)) == [1, 2, 0]
+    f = T.near_field(r.h, Z, X, pts)
+    assert list(f["region"]) == [1, 2, 0] and f["E"].shape == (3, 3)
+    fe = cb.exterior_near_field_curved(T.exterior_mesh, he, cb.Medium(), 0.5, Z, X, pts[2:])
+    assert np.allclose(f["E"][2], fe["E"][0], rtol=1e-12, atol=0)
+    Fc = T.region_representation(1, r.h, pts)
+    assert Fc.shape == (3, 8) and np.abs(Fc[2]).max() < 0.05 * np.abs(Fc[0]).max()
+    assert raises(ValueError, T.region_representation, 3, r.h, pts)
     assert raises(ValueError, cb.CurvedTwoPortBody, [q2], gold, [cb.Coating(0.2, glass)])
     assert raises(ValueError, cb.CurvedTwoPortProblem, q2, gold, [], 0.5)
 

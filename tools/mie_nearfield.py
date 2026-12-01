@@ -11,6 +11,7 @@ Innen (homogene Kugel, v0.66; Bohren-Huffman 4.40, 4.52, mu = 1, m = k1/k):
   E_1 = sum E_n (c_n M_o1n^(1) - i d_n N_e1n^(1)),    H_1 = -(k1/omega) sum E_n (d_n M_e1n^(1) + i c_n N_o1n^(1)),
   mit j_n(k1 r) und c_n = [j(x) xh'(x) - h(x) xj'(x)] / [j(mx) xh'(x) - h(x) (mx j(mx))'],
                     d_n = m [j(x) xh'(x) - h(x) xj'(x)] / [m^2 j(mx) xh'(x) - h(x) (mx j(mx))'].
+Geschichtete Kugel innen (v0.77): fields_layered_inside, je Schicht C_l psi + D_l chi wie mie_coated.coeffs_layered.
 Aufruf: python3 tools/mie_nearfield.py   (Selbsttests: das einfallende Feld aus der Entwicklung ist die ebene Welle; eine Kugel
 aus dem Aussenmedium hat innen die ebene Welle)
 """
@@ -90,6 +91,61 @@ def fields_inside(om, a, eps1, eps2, x, s=0):
     return Ex + 1j * s * Ey, Hx + 1j * s * Hy
 
 
+def fields_layered_inside_xpol(om, radii, eps, eps2, x, nmax=None):
+    """E, H (kartesisch) am Punkt x innerhalb einer geschichteten Kugel (radii aufsteigend, eps je Schicht, Kern zuerst) fuer
+    x-polarisierten Einfall entlang z (v0.77). In Schicht l je Mode die Radialfunktion z = gamma F_l(k_l r) / (k r) mit
+    F_l = C_l psi + D_l chi (Riccati-Bessel, Rekursion wie mie_coated.coeffs_layered: TE stetig F und m F', TM stetig m F und F')
+    und d(rho z)/d rho / rho = gamma F_l'(k_l r) / (k r); gamma aus dem Anschluss an das Aussenfeld an der aeusseren Flaeche:
+    TE (b_n, M-Moden) gamma = [psi(x) - b_n xi(x)] / F_L(b), TM (a_n, N-Moden) gamma = [psi'(x) - a_n xi'(x)] / F_L'(b).
+    Fuer eine Schicht ist das fields_inside_xpol."""
+    radii = np.asarray(radii, float); eps = np.asarray(eps, complex)
+    k = om * np.sqrt(complex(eps2)); xo = k * radii[-1]
+    if nmax is None: nmax = int(abs(xo) + 4 * abs(xo) ** (1 / 3) + 12)
+    nn, a, b = mc.coeffs_layered(om, radii, eps, eps2, nmax)
+    ks = om * np.sqrt(eps); m = np.sqrt(eps / eps2)
+    r = np.linalg.norm(x); lay = int(np.searchsorted(radii, r))
+    if lay >= len(radii): raise ValueError("Punkt ausserhalb der Kugel")
+    CD = {}
+    for mode in ("a", "b"):
+        C = np.ones(len(nn), complex); D = np.zeros(len(nn), complex); store = [(C, D)]
+        for l in range(len(radii) - 1):
+            rr = radii[l]; z1 = ks[l] * rr; z2 = ks[l + 1] * rr
+            f1 = C * mc._psi(nn, z1) + D * mc._chi(nn, z1); g1 = C * mc._dpsi(nn, z1) + D * mc._dchi(nn, z1)
+            if mode == "b": u, v = f1, m[l] * g1; wu, wv = 1.0, m[l + 1]
+            else:           u, v = m[l] * f1, g1; wu, wv = m[l + 1], 1.0
+            P, Q, dP, dQ = mc._psi(nn, z2), mc._chi(nn, z2), mc._dpsi(nn, z2), mc._dchi(nn, z2)
+            det = P * dQ - Q * dP
+            C, D = (u / wu * dQ - Q * v / wv) / det, (P * v / wv - dP * u / wu) / det
+            store.append((C, D))
+        zb = ks[-1] * radii[-1]; CL, DL = store[-1]
+        xi = xo * (spherical_jn(nn, xo) + 1j * spherical_yn(nn, xo))
+        dxi = (spherical_jn(nn, xo) + 1j * spherical_yn(nn, xo)) + xo * (spherical_jn(nn, xo, True) + 1j * spherical_yn(nn, xo, True))
+        if mode == "b": gam = (mc._psi(nn, xo) - b * xi) / (CL * mc._psi(nn, zb) + DL * mc._chi(nn, zb))
+        else:           gam = (mc._dpsi(nn, xo) - a * dxi) / (CL * mc._dpsi(nn, zb) + DL * mc._dchi(nn, zb))
+        Cl, Dl = store[lay]; arg = ks[lay] * r
+        CD[mode] = (gam * (Cl * mc._psi(nn, arg) + Dl * mc._chi(nn, arg)) / (k * r), gam * (Cl * mc._dpsi(nn, arg) + Dl * mc._dchi(nn, arg)) / (k * r))
+    th = np.arccos(np.clip(x[2] / r, -1, 1)); ph = np.arctan2(x[1], x[0]); rho = ks[lay] * r
+    pi_, tau = _pi_tau(len(nn), np.cos(th))
+    E = np.zeros(3, complex); H = np.zeros(3, complex)
+    for i, n in enumerate(nn):
+        En = 1j ** n * (2 * n + 1) / (n * (n + 1))
+        Mo, _, No, _ = _vsh(n, CD["b"][0][i], CD["b"][1][i], rho, th, ph, pi_[n], tau[n])
+        _, Me, _, Ne = _vsh(n, CD["a"][0][i], CD["a"][1][i], rho, th, ph, pi_[n], tau[n])
+        E += En * (Mo - 1j * Ne); H += -(ks[lay] / om) * En * (Me + 1j * No)
+    st, ct, sp, cp = np.sin(th), np.cos(th), np.sin(ph), np.cos(ph)
+    R = np.array([[st * cp, ct * cp, -sp], [st * sp, ct * sp, cp], [ct, -st, 0]])
+    return R @ E, R @ H
+
+
+def fields_layered_inside(om, radii, eps, eps2, x, s=0):
+    """wie fields, innerhalb einer geschichteten Kugel (Kern und Schalen); s = 0: x-Polarisation, s = +-1: zirkular."""
+    Ex, Hx = fields_layered_inside_xpol(om, radii, eps, eps2, x)
+    if s == 0: return Ex, Hx
+    Rz = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    Ey, Hy = fields_layered_inside_xpol(om, radii, eps, eps2, Rz.T @ x); Ey, Hy = Rz @ Ey, Rz @ Hy
+    return Ex + 1j * s * Ey, Hx + 1j * s * Hy
+
+
 def fields(om, radii, eps, eps2, x, s=0, total=True):
     """s = 0: x-Polarisation; s = +-1: zirkular p = x + i s y."""
     Ex, Hx = fields_xpol(om, radii, eps, eps2, x, total)
@@ -116,5 +172,15 @@ if __name__ == "__main__":
     t = lambda v: v - nrm * np.dot(nrm, v)
     print("Stetigkeit an der Goldkugel: E_t %.1e, H_t %.1e, eps E_n %.1e" % (np.linalg.norm(t(Ei) - t(Eo)) / np.linalg.norm(Eo),
           np.linalg.norm(t(Hi) - t(Ho)) / np.linalg.norm(Ho), abs((-11 + 1.2j) * np.dot(nrm, Ei) - eps2 * np.dot(nrm, Eo)) / np.linalg.norm(Eo)))
+    # geschichtete Kugel innen (v0.77): eine Schicht wie fields_inside; Goldkern mit Glasschale bis 1,2: Stetigkeit an beiden Flaechen
+    xi = np.array([0.3, -0.2, 0.5])
+    E1, H1 = fields_inside(om, 1.0, -11 + 1.2j, eps2, xi, s=+1); E2, H2 = fields_layered_inside(om, [1.0], [-11 + 1.2j], eps2, xi, s=+1)
+    print("geschichtet innen, eine Schicht gegen fields_inside: E %.1e, H %.1e" % (np.linalg.norm(E1 - E2) / np.linalg.norm(E1), np.linalg.norm(H1 - H2) / np.linalg.norm(H1)))
+    rad, ep = [1.0, 1.2], [-11 + 1.2j, 2.25]
+    for R0, fin, fout in ((1.0, lambda p: fields_layered_inside(om, rad, ep, eps2, p, s=+1), lambda p: fields_layered_inside(om, rad, ep, eps2, p, s=+1)),
+                          (1.2, lambda p: fields_layered_inside(om, rad, ep, eps2, p, s=+1), lambda p: fields(om, rad, ep, eps2, p, s=+1))):
+        Ei, Hi = fin(xs * R0 * (1 - 1e-9)); Eo, Ho = fout(xs * R0 * (1 + 1e-9))
+        print("Goldkern mit Glasschale, Stetigkeit bei r = %.1f: E_t %.1e, H_t %.1e" % (R0, np.linalg.norm(t(Ei) - t(Eo)) / np.linalg.norm(Eo),
+              np.linalg.norm(t(Hi) - t(Ho)) / np.linalg.norm(Ho)))
     E, H = fields(1.0, [1.0], [-2 + 0.3j], 1.0, np.array([0.0, 0.0, 1.5]), s=+1)
     print("Goldaehnliche Kugel, Punkt (0, 0, 1.5): |E|^2 =", np.sum(abs(E) ** 2) / 2)

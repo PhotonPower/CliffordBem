@@ -2,7 +2,7 @@
 // neutrale Schicht gegen den homogenen Koerper, Glasschale duenn und dick gegen Aden-Kerker (dieselben exakten Werte wie
 // test_twoport), Grenzfall duenner Schicht gegen die Naeherung erster Ordnung (v0.73), chirale Schale (CD gegen
 // mie_chiral_layered.py, Spiegelsymmetrie), Mehrfachschichten (Zerlegung, Oxid + Glas), Unterteilung dicker Schichten,
-// zwei Koerper (Additivitaet).
+// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +11,7 @@
 #include "cbem/problems/curved_problem.hpp"
 #include "cbem/problems/curved_twoport_problem.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
+#include "cbem/sources/curved_near_field.hpp"
 #include "cbem/sources/fields.hpp"
 #include "check.hpp"
 using namespace cbem;
@@ -139,6 +140,62 @@ int main() {
         const real far = CurvedTwoPortProblem({body(Vec3(-40, 0, 0)), body(Vec3(40, 0, 0))}, om, {}, hp).solve_plane_wave(d, px, so).sigma_ext;
         std::printf("  zwei Koerper im Abstand 80: sigma %.6f, 2 x einzeln %.6f (rel. %.1e)\n", far, 2 * one, std::abs(far / (2 * one) - 1));
         CHECK(std::abs(far / (2 * one) - 1) < 5e-3, "mehrere Koerper nicht additiv");
+    }
+    // 9. Felder in Kern und Schicht (v0.77)
+    {
+        const Medium water{1.7689, 1.0, 0.0};
+        const CVec3 pc = circular_polarization(d, +1);
+        // (a) Goldkern mit Schicht aus Aussenmedium (Wasser, d = 0,05): innen gegen Mie (Werte wie test_curved_layered (7))
+        const std::vector<Vec3> xin{Vec3(0.5, 0, 0), Vec3(0, 0, -0.7), Vec3(0.3, 0.4, 0.6), Vec3(0.85, 0, 0), Vec3(1.4, 0, 0)};
+        const real e2i[4] = {0.816140202, 1.184662189, 1.118201859, 1.210835071}, ci[4] = {0.407762819, 0.238200942, 0.710829529, 0.501992467};
+        double wi[2] = {0, 0}; int idx = 0;
+        for (int nn : {4, 6}) {
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(nn), quadratic_icosphere(nn, 1.05)}, gold, {Coating{0.05, water}}}}, om, water, hp);
+            const auto r = P.solve_plane_wave(d, pc, so);
+            std::vector<int> reg;
+            const auto f = P.near_field(r.h, d, pc, xin, curved_near_field_options(), &reg);
+            for (int i = 0; i < 4; ++i) {
+                wi[idx] = std::max(wi[idx], std::max(std::abs(f[i].enhancement / e2i[i] - 1), std::abs(f[i].chirality / ci[i] - 1)));
+                CHECK(reg[i] == P.region_base() && !f[i].too_close, "Innenpunkt %d: Gebiet %d", i, reg[i]);
+            }
+            const auto fe = exterior_near_field_curved(P.exterior_mesh(), P.exterior_trace(r.h), water, om, d, pc, {xin[4]});
+            CHECK(reg[4] == 0 && f[4].E[0] == fe[0].E[0] && f[4].H[2] == fe[0].H[2], "Aussenpunkt nicht wie exterior_near_field_curved");
+            std::printf("  Goldkern mit Wasserschicht innen gegen Mie, %zu Elemente: |E|^2, C %.3f %%\n", P.exterior_mesh().size(), 100 * wi[idx]);
+            ++idx;
+        }
+        CHECK(wi[0] < 0.01 && wi[1] < 0.003, "Kernfeld weicht von Mie ab: %.2e / %.2e", wi[0], wi[1]);
+        // (b) Glasschale 1 ... 1,2 in Wasser gegen Mie (tools/mie_nearfield.py, fields_layered_inside), 2 x 720: Kern, Schale (zwei
+        //     Teilschichten, Punkte auf der Zwischenflaeche r = 1,1), aussen. Gemessen 0,12 / 0,97 / 0,11 %; die exakte Formulierung
+        //     (v0.62) auf denselben Netzen 0,03 / 0,23 / 0,01 % (Modellfehler des Zweitors etwa 0,1 %); 2 x 320: 0,19 / 3,8 / 0,09 %.
+        //     (c) Nullfeld: Kern an Punkten in der Schale und aussen, Schale im Kern und aussen, gegen die Feldgroesse
+        {
+            const int nn = 6;
+            const CurvedTwoPortProblem P({CurvedTwoPortBody{{quadratic_icosphere(nn), quadratic_icosphere(nn, 1.2)}, gold, {Coating{0.2, glass}}}}, om, water, hp);
+            const auto rp = P.solve_plane_wave(d, pc, so);
+            const std::vector<Vec3> x{Vec3(0.5, 0, 0), Vec3(0, 0, -0.6), Vec3(0, 0, 1.1), Vec3(-1.1, 0, 0), Vec3(0.778, 0.778, 0.0), Vec3(0, 0, 1.6)};
+            const real e2m[6] = {1.118888179, 1.372148913, 0.927419329, 12.473381699, 12.458658651, 0.485745198};
+            const real cm[6] = {0.413289016, 0.204857651, 0.474667674, -1.449752128, -1.449226382, -1.061849444};
+            std::vector<int> rgp;
+            const auto fp = P.near_field(rp.h, d, pc, x, curved_near_field_options(), &rgp);
+            double wp[3] = {0, 0, 0};
+            for (std::size_t i = 0; i < x.size(); ++i) {
+                const int k = i < 2 ? 0 : i < 5 ? 1 : 2;
+                const real ep = std::max(std::abs(fp[i].enhancement / e2m[i] - 1), std::abs(fp[i].chirality / cm[i] - 1));
+                wp[k] = std::max(wp[k], ep);
+                const int want = k == 0 ? P.region_base() : k == 1 ? P.region_base() + 1 : 0;
+                CHECK(rgp[i] == want && !fp[i].too_close, "Punkt %zu: Gebiet %d statt %d", i, rgp[i], want);
+            }
+            const double wc = wp[0], ws = wp[1], wo = wp[2];
+            std::printf("  Glasschale 0,2 gegen Mie (2 x %zu): |E|^2, C im Kern %.2f %%, Schale %.2f %%, aussen %.2f %%\n",
+                        P.exterior_mesh().size(), 100 * wc, 100 * ws, 100 * wo);
+            auto mag = [](const std::vector<Multivector>& F) { real m = 0; for (const auto& v : F) for (int c = 0; c < 8; ++c) m = std::max(m, std::abs(v.c[c])); return m; };
+            const int rc = P.region_base(), rs = rc + 1;
+            const real ref = std::max(mag(P.region_representation(rc, rp.h, {x[0], x[1]})), mag(P.region_representation(rs, rp.h, {x[2], x[3]})));
+            const real nc = mag(P.region_representation(rc, rp.h, {x[2], x[3], x[5]})) / ref, ns = mag(P.region_representation(rs, rp.h, {x[0], x[1], x[5]})) / ref;
+            std::printf("  Nullfeld: Kern %.1e, Schale %.1e\n", nc, ns);
+            CHECK(wc < 4e-3 && ws < 0.02 && wo < 4e-3, "Felder weichen von Mie ab");
+            CHECK(nc < 2e-3 && ns < 2e-3, "Darstellung verschwindet ausserhalb des Gebiets nicht");
+        }
     }
     REPORT();
 }
