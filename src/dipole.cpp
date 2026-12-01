@@ -48,6 +48,48 @@ void dipole_field(const Medium& m, real omega, const Vec3& r0, const CVec3& p, c
     }
 }
 
+void chiral_dipole_field(const Medium& m, real omega, const Vec3& r0, const CVec3& p, const Vec3& x, CVec3& E, CVec3& H, const CVec3& md) {
+    const cplx n = std::sqrt(m.eps) * std::sqrt(m.mu), eta = std::sqrt(m.mu) / std::sqrt(m.eps), I1(0, 1);
+    const Vec3 z = x - r0; const real r = norm(z); const Vec3 nv = z / r;
+    const CVec3 nc = cvec(nv);
+    CVec3 Q[2];
+    for (int is = 0; is < 2; ++is) {
+        const real s = is == 0 ? 1.0 : -1.0;
+        const cplx k = omega * (n + s * m.chi), lam = s * k, ik = I1 * k;
+        const cplx g = std::exp(ik * r) / (4 * pi * r), f = 1.0 / (r * r) - ik / r;
+        CVec3 a; for (int c = 0; c < 3; ++c) a[c] = s * eta * omega * p[c] + I1 * omega * md[c];
+        const CVec3 nxa = ccross(nc, a), nxaxn = ccross(nxa, nc);
+        const cplx na = nc[0] * a[0] + nc[1] * a[1] + nc[2] * a[2];
+        for (int c = 0; c < 3; ++c)   // (k^2 + grad div)(a g)/lambda + grad g x a,  grad g x a = (ik - 1/r) g (n x a)
+            Q[is][c] = (k * k * nxaxn[c] + (3.0 * nc[c] * na - a[c]) * f) * g / lam + (ik - 1.0 / r) * g * nxa[c];
+    }
+    for (int c = 0; c < 3; ++c) { E[c] = 0.5 * (Q[0][c] + Q[1][c]); H[c] = (Q[0][c] - Q[1][c]) / (2.0 * I1 * eta); }
+}
+
+real free_dipole_im(const Medium& m, real omega, const CVec3& p, const CVec3& md, real* Pp, real* Pm) {
+    const real n = std::real(std::sqrt(m.eps) * std::sqrt(m.mu)), eta = std::real(std::sqrt(m.mu) / std::sqrt(m.eps)), chi = std::real(m.chi);
+    const real kp = omega * (n + chi), km = omega * (n - chi);
+    const real p2 = std::norm(p[0]) + std::norm(p[1]) + std::norm(p[2]), m2 = std::norm(md[0]) + std::norm(md[1]) + std::norm(md[2]);
+    const real imp = std::imag(std::conj(md[0]) * p[0] + std::conj(md[1]) * p[1] + std::conj(md[2]) * p[2]);
+    const real cp = omega / (12 * pi) * kp * kp * (eta * p2 + m2 / eta + 2 * imp), cm = omega / (12 * pi) * km * km * (eta * p2 + m2 / eta - 2 * imp);
+    if (Pp) *Pp = cp;
+    if (Pm) *Pm = cm;
+    return cp + cm;
+}
+
+Vec3 free_dipole_recoil(const Medium& m, real omega, const CVec3& p, const CVec3& md) {
+    const real n = std::real(std::sqrt(m.eps) * std::sqrt(m.mu)), eta = std::real(std::sqrt(m.mu) / std::sqrt(m.eps)), chi = std::real(m.chi);
+    Vec3 Pi(0, 0, 0);
+    for (int s : {+1, -1}) {
+        const real k = omega * (n + s * chi);
+        CVec3 a, ac; for (int c = 0; c < 3; ++c) { a[c] = real(s) * eta * omega * p[c] + cplx(0, 1) * omega * md[c]; ac[c] = std::conj(a[c]); }
+        const CVec3 w = ccross(ac, a);                                   // a* x a (rein imaginaer)
+        const real f = s * k * k * k / (eta * 48 * pi * omega);         // sqrt(eps/mu) = 1/eta
+        Pi = Pi + Vec3(std::imag(w[0]), std::imag(w[1]), std::imag(w[2])) * f;
+    }
+    return Pi;
+}
+
 std::vector<cplx> project_dipole(const TriangleMesh& mesh, const Medium& m, real omega, const Vec3& r0, const CVec3& p, int max_sub, const CVec3& md) {
     const cplx se = std::sqrt(m.eps), sm = std::sqrt(m.mu);
     std::map<int, QuadRule> rules;

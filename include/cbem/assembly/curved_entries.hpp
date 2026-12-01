@@ -102,6 +102,9 @@ public:
     bool is_near(std::size_t i, std::size_t j) const;
     Adjacency adjacency(std::size_t i, std::size_t j) const;
     const std::array<real, 9>& S(std::size_t t) const { return S_[t]; }
+    // Fernregel von block_far (v0.64, ACA auf Quadraturpunkten): Punkte, Normalen und Gewichte w psi_a je Element
+    const CurvedQuadrature& far_quadrature() const { return q7_; }
+    const std::array<real, 3>* far_psi_weights(std::size_t t) const { return &psiw_[t * q7_.q]; }
     std::vector<Vec3> index_points() const;
     std::size_t near_pairs() const { return n_near_; }
     double near_seconds() const { return t_near_; }

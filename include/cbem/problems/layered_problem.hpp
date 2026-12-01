@@ -20,6 +20,7 @@
 #include "cbem/operators/chiral_cauchy_operator.hpp"
 #include "cbem/operators/transmission_operator.hpp"
 #include "cbem/problems/scattering_problem.hpp"
+#include "cbem/sources/near_field.hpp"
 
 namespace cbem {
 
@@ -85,6 +86,30 @@ class LayeredScatteringProblem {
 public:
     LayeredScatteringProblem(const LayeredGeometry& g, real omega, HMatrixParams hp = {}, EntryParams ep = layered_entry_params());
     LayeredResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
+    // Felder in Kernen und Schichten fuer ebene Elemente (v0.74, wie CurvedLayeredScatteringProblem v0.65/v0.66):
+    // Rand des Aussenraums und Gesamtspur darauf (fuer exterior_near_field, Kraftfunktionen); beliebige Anregung (be = Spur auf
+    // exterior_mesh(), z. B. inc.project(exterior_mesh(), exterior_medium())); allgemein rechte Seite aller Flaechen (8 N).
+    const TriangleMesh& exterior_mesh() const { return *region_mesh_[0]; }
+    std::vector<cplx> exterior_trace(const std::vector<cplx>& h) const;
+    const Medium& exterior_medium() const { return g_.region_medium[0]; }
+    LayeredResult solve_rhs(const std::vector<cplx>& be, const SolveOptions& o = {}) const;
+    LayeredResult solve_full(const std::vector<cplx>& b, const SolveOptions& o = {}) const;
+    // Gebiet je Punkt (innerste umschliessende Flaeche; 0 = Aussenraum)
+    std::vector<int> locate(const std::vector<Vec3>& pts) const;
+    // Cauchy-Darstellung des inneren Gebiets r >= 1 aus den Spuren auf seinem Rand (nu = n, u = h an Flaechen im Gebiet;
+    // nu = -n, u = J h an Flaechen um das Gebiet; chiral je Helizitaet); ausserhalb von r null (Nullfeld)
+    std::vector<Multivector> region_representation(int r, const std::vector<cplx>& h, const std::vector<Vec3>& pts,
+                                                   const NearFieldOptions& opt = {}) const;
+    // Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten: Quelle inc im Gebiet src mit der rechten Seite b aller
+    // Flaechen (im Quellgebiet kommt inc dazu, b wird von der Spur auf dessen Seite abgezogen); inside immer false, too_close
+    // naeher als 2 % der Elementgroesse an irgendeiner Flaeche; region: Gebiet je Punkt
+    std::vector<NearFieldPoint> near_field_source(const std::vector<cplx>& h, const std::vector<cplx>& b, const IncidentField& inc, int src,
+                                                  const std::vector<Vec3>& pts, const NearFieldOptions& opt = {},
+                                                  std::vector<int>* region = nullptr) const;
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const std::vector<cplx>& be, const IncidentField& inc,
+                                           const std::vector<Vec3>& pts, const NearFieldOptions& opt = {}, std::vector<int>* region = nullptr) const;
+    std::vector<NearFieldPoint> near_field(const std::vector<cplx>& h, const Vec3& d, const CVec3& p, const std::vector<Vec3>& pts,
+                                           const NearFieldOptions& opt = {}, std::vector<int>* region = nullptr) const;
     const TriangleMesh& mesh() const { return all_.all; }             // alle Flaechen (globale Nummerierung)
     std::size_t surface_begin(std::size_t s) const { return all_.body_begin[s]; }
     const LayeredTransmissionOperator& T() const { return *T_; }
@@ -102,6 +127,11 @@ private:
     std::vector<std::unique_ptr<ChiralCauchyOperator>> chops_;
     std::unique_ptr<LayeredTransmissionOperator> T_;
     std::vector<std::size_t> ext_tri_;          // globale Dreiecke am Aussenraum (in der Reihenfolge von region_mesh_[0])
+    std::vector<int> region_pos_;               // Gebiet -> Index in region_mesh_ (-1: unbenutzt)
+    std::vector<std::vector<std::size_t>> region_tri_;
+    std::vector<std::vector<char>> region_inner_;
+    std::vector<Multivector> region_rep(int r, const std::vector<cplx>& h, const std::vector<cplx>* sub, const std::vector<Vec3>& pts,
+                                        const NearFieldOptions& opt) const;
 };
 
 }  // namespace cbem

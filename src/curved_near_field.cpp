@@ -47,6 +47,36 @@ std::vector<cplx> project_incident_curved(const QuadraticMesh& m, const Incident
     return project_samples_curved(m, E, H, med, sub);
 }
 
+std::vector<cplx> project_point_source_curved(const QuadraticMesh& m, const IncidentField& inc, const Medium& med, const Vec3& r0, int max_sub) {
+    const auto S = curved_psi_matrices(m);
+    const cplx se = std::sqrt(med.eps), sm = std::sqrt(med.mu);
+    std::vector<int> sub(m.size());
+    for (std::size_t t = 0; t < m.size(); ++t) {
+        const auto v = m.flat.vertices(t); const Vec3& c = m.flat.centroid[t];
+        const real rad = std::max(norm(v[0] - c), std::max(norm(v[1] - c), norm(v[2] - c)));
+        const real dist = std::max(norm(r0 - c) - rad - m.bulge[t], 1e-3 * m.flat.hmax[t]);
+        sub[t] = std::max(2, std::min(max_sub, static_cast<int>(std::ceil(4 * m.flat.hmax[t] / dist))));
+    }
+    std::vector<QuadRule> rules(max_sub + 1);
+    for (std::size_t t = 0; t < m.size(); ++t) if (rules[sub[t]].w.empty()) rules[sub[t]] = QuadRule::subdivided(sub[t]);
+    std::vector<cplx> h(24 * m.size(), cplx(0));
+    CBEM_OMP(omp parallel for schedule(dynamic, 4))
+    for (long t = 0; t < static_cast<long>(m.size()); ++t) {
+        const QuadRule& r = rules[sub[t]];
+        for (std::size_t q = 0; q < r.w.size(); ++q) {
+            const std::array<real, 3> l{r.bary[q][0], r.bary[q][1], r.bary[q][2]};
+            const Vec3 x = m.X(t, l); const real w = 0.5 * r.w[q] * m.jacobian(t, l);
+            CVec3 E, H; inc.eval(x, E, H);
+            const Multivector F = Multivector::vector(E) * se + Multivector::blade(7) * Multivector::vector(H) * sm;
+            for (int a = 0; a < 3; ++a) {
+                real psi = 0; for (int k = 0; k < 3; ++k) psi += S[t][a * 3 + k] * l[k];
+                for (int b = 0; b < 8; ++b) h[8 * (3 * t + a) + b] += w * psi * F.c[b];
+            }
+        }
+    }
+    return h;
+}
+
 std::vector<Multivector> scattered_field_curved(const QuadraticMesh& m, const std::vector<cplx>& hs, cplx k, const std::vector<Vec3>& pts) {
     if (hs.size() != 24 * m.size()) throw std::invalid_argument("scattered_field_curved: Spur mit 24 Koeffizienten je Element erwartet");
     EntryParams ep; ep.cache_near = false;

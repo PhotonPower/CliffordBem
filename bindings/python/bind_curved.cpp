@@ -144,6 +144,11 @@ Tangentialdreieck, Gauss 5 x 5 an den Blaettern (outer_rule = correction_rule = 
               if (sub < 1) throw py::value_error("sub >= 1");
               return to_numpy(nogil([&] { return project_incident_curved(q, inc, md, sub); }));
           }, "mesh"_a, "incident"_a, "medium"_a, "sub"_a = 2, "Spur eines einfallenden Feldes in der psi-Basis (24 N)");
+    m.def("project_point_source_curved", [](const QuadraticMesh& q, const IncidentField& inc, const Medium& md, const Vec3& r0, int max_sub) {
+              if (max_sub < 2) throw py::value_error("max_sub >= 2");
+              return to_numpy(nogil([&] { return project_point_source_curved(q, inc, md, r0, max_sub); }));
+          }, "mesh"_a, "incident"_a, "medium"_a, "r0"_a, "max_sub"_a = 24,
+          "Spur einer Punktquelle (Dipol) am Ort r0, nahe Elemente adaptiv unterteilt (v0.67)");
     m.def("scattered_field_curved", [](const QuadraticMesh& q, const CArr& hs, cplx k, const RArr& pts) {
               auto h = to_trace24(hs, q.size(), "h_scat");
               auto x = to_points(pts);
@@ -289,6 +294,16 @@ Gebiet 0 ist der Aussenraum.
                                    int parent) { return nogil([&] { return add_coated_body(g, s, core, c, outward, parent); }); },
              "surface"_a, "core"_a, "coatings"_a, "outward"_a = true, "parent"_a = 0,
              "beschichteter Koerper, Schichten von innen nach aussen (Parallelflaechen, offset_surface)")
+        .def("add_thin_coating", [](CurvedLayeredGeometry& g, int s, const std::vector<Coating>& c, real f) {
+                 if (s < 0 || s >= static_cast<int>(g.surfaces.size())) throw py::index_error("Flaeche existiert nicht");
+                 g.add_thin_coating(s, c, f);
+             }, "surface"_a, "coatings"_a, "inner_fraction"_a = 0.0,
+             "duenne Schichten auf einer Flaeche in der Naeherung erster Ordnung (v0.73, chiral seit v0.75; von innen nach aussen)")
+        .def("add_thin_coated_body", [](CurvedLayeredGeometry& g, const QuadraticMesh& s, const Medium& core, const std::vector<Coating>& c, real f,
+                                        int parent) { return add_thin_coated_body(g, s, core, c, f, parent); },
+             "surface"_a, "core"_a, "coatings"_a, "inner_fraction"_a = 0.0, "parent"_a = 0,
+             "Koerper mit duennen Schichten erster Ordnung auf einer Flaeche (v0.73); gibt das Gebiet des Kerns zurueck")
+        .def_property_readonly("thin", [](const CurvedLayeredGeometry& g) { return g.thin; })
         // Vektorfelder als Kopien (Referenzen in die Vektoren wuerden nach add_surface ungueltig)
         .def_property_readonly("surfaces", [](const CurvedLayeredGeometry& g) { return g.surfaces; })
         .def_property_readonly("inside", [](const CurvedLayeredGeometry& g) { return g.inside; })
@@ -317,6 +332,117 @@ kosten Aufbauzeit (d = 0,01, 2 x 1280 Elemente: etwa 160 s mit 12 Threads; v0.62
              "geometry"_a, "omega"_a, "hmatrix"_a = curved_hmatrix_params(), "entries"_a = EntryParams{}, "near"_a = curved_layered_near_params())
         .def("solve_plane_wave", &CurvedLayeredScatteringProblem::solve_plane_wave, "d"_a, "p"_a, "options"_a = SolveOptions{},
              py::call_guard<py::gil_scoped_release>())
+        .def("solve_rhs", [](const CurvedLayeredScatteringProblem& P, const CArr& b, const SolveOptions& o) {
+                 auto bv = to_trace24(b, P.exterior_mesh().size(), "b");
+                 return nogil([&] { return P.solve_rhs(bv, o); });
+             }, "b"_a, "options"_a = SolveOptions{},
+             "beliebige Anregung (v0.65): b = Spur des einfallenden Feldes auf exterior_mesh (z. B. project_incident_curved)")
+        .def_property_readonly("exterior_mesh", &CurvedLayeredScatteringProblem::exterior_mesh, py::return_value_policy::reference_internal,
+                               "Rand des Aussenraums (aeussere Flaechen aller Koerper; v0.65)")
+        .def("exterior_trace", [](const CurvedLayeredScatteringProblem& P, const CArr& h) {
+                 return to_numpy(P.exterior_trace(to_trace24(h, P.mesh().size(), "h")));
+             }, "h"_a, "Gesamtspur auf exterior_mesh aus den Spuren aller Flaechen (fuer Nahfeld und Kraefte; v0.65)")
+        .def_property_readonly("exterior_medium", &CurvedLayeredScatteringProblem::exterior_medium)
+        // Felder in Kernen und Schichten (v0.66): dict wie exterior_near_field_curved und dazu "region" (Gebiet je Punkt)
+        .def("near_field", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const RArr& pts,
+                              const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, d, p, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "d"_a, "p"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten, bei Anregung durch eine ebene Welle (v0.66)")
+        .def("near_field", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const CArr& b, const IncidentField& inc, const RArr& pts,
+                              const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto bv = to_trace24(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, bv, inc, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "dasselbe fuer ein einfallendes Feld des Kerns; b = Spur auf exterior_mesh")
+        .def("near_field", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const CArr& b, py::object incident, const RArr& pts,
+                              const NearFieldOptions& o) {
+                 check_python_field(incident);
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto bv = to_trace24(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 auto out = nogil([&] { return P.near_field(hv, bv, ZeroField(), x, o, &reg); });
+                 // einfallendes Feld nur im Aussenraum; Bezugsgroessen des Python-Feldes auch innen
+                 std::vector<std::size_t> ie; std::vector<Vec3> xe; std::vector<NearFieldPoint> oe;
+                 for (std::size_t i = 0; i < x.size(); ++i) if (reg[i] == 0) { ie.push_back(i); xe.push_back(x[i]); oe.push_back(out[i]); }
+                 if (!xe.empty()) { oe = add_python_incident(std::move(oe), incident, xe); for (std::size_t j = 0; j < ie.size(); ++j) out[ie[j]] = oe[j]; }
+                 const real p2 = py::hasattr(incident, "reference_E2") ? incident.attr("reference_E2").cast<real>() : 1.0;
+                 const real C0 = py::hasattr(incident, "reference_C") ? incident.attr("reference_C").cast<real>() : 1.0;
+                 for (std::size_t i = 0; i < x.size(); ++i) {
+                     if (reg[i] == 0) continue;
+                     NearFieldPoint& q = out[i]; real e2 = 0; cplx eh = 0;
+                     for (int a = 0; a < 3; ++a) { e2 += std::norm(q.E[a]); eh += std::conj(q.E[a]) * q.H[a]; }
+                     q.enhancement = e2 / p2; q.chirality = std::imag(eh) / C0;
+                 }
+                 py::dict r = near_field_to_dict(out);
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "dasselbe fuer ein einfallendes Feld aus Python (fields(x) -> (E, H)); b = incident.project(exterior_mesh, exterior_medium)")
+        .def("region_representation", [](const CurvedLayeredScatteringProblem& P, int region, const CArr& h, const RArr& pts,
+                                         const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 return multivectors_to_numpy(nogil([&] { return P.region_representation(region, hv, x, o); }));
+             }, "region"_a, "h"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Cauchy-Darstellung des inneren Gebiets (M x 8 Multivektorkoeffizienten); ausserhalb des Gebiets null (Pruefung)")
+        // Dipole in beliebigen Gebieten (v0.67)
+        .def("dipole_rhs", [](const CurvedLayeredScatteringProblem& P, const Vec3& r0, const CVec3& p, const CVec3& md) {
+                 int reg = 0;
+                 auto b = nogil([&] { return P.dipole_rhs(r0, p, md, &reg); });
+                 return py::make_tuple(to_numpy(b), reg);
+             }, "r0"_a, "p"_a, "md"_a = CVec3{}, "rechte Seite aller Flaechen (24 N) und Quellgebiet")
+        .def("solve_dipole", &CurvedLayeredScatteringProblem::solve_dipole, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = SolveOptions{},
+             py::call_guard<py::gil_scoped_release>(), "Dipol in einem beliebigen achiralen Gebiet (Schicht, Kern, Aussenraum; v0.67)")
+        .def("dipole_rates", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int ntheta) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.dipole_rates(hv, r0, p, md, ntheta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 40,
+             "Zerfallsraten relativ zum freien Dipol im Medium des Quellgebiets (strahlend: Fernfeld im Aussenraum)")
+        .def("dipole_near_field", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                     const RArr& pts, const NearFieldOptions& o) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h"); auto x = to_points(pts);
+                 std::vector<int> reg;
+                 py::dict r = near_field_to_dict(nogil([&] { return P.dipole_near_field(hv, r0, p, md, x, o, &reg); }));
+                 r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                 return r;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a, "points"_a, "options"_a = curved_near_field_options(),
+             "Gesamtfeld bei Dipolanregung an beliebigen Punkten (enhancement = |E|^2)")
+        // Kraefte bei beliebiger Anregung (v0.71): Feldauswerter fuer force_on_sphere, force_on_offset, fields_with_gradients
+        .def("plane_wave_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& d, const CVec3& p, const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.plane_wave_evaluator(to_trace24(h, P.mesh().size(), "h"), d, p, o); return e;
+             }, "h"_a, "d"_a, "p"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter (Gesamtfeld ueberall) fuer eine ebene Welle; Koerper fuer force_on_offset: exterior_mesh.flat")
+        .def("dipole_field_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md,
+                                          const NearFieldOptions& o) {
+                 PyNearFieldEval e; e.f = P.dipole_field_evaluator(to_trace24(h, P.mesh().size(), "h"), r0, p, md, o); return e;
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "Feldauswerter bei Dipolanregung (Dipol in beliebigem Gebiet)")
+        .def("field_evaluator", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const CArr& b, std::shared_ptr<IncidentField> inc, int src,
+                                   const NearFieldOptions& o) {
+                 PyNearFieldEval e;
+                 e.f = P.field_evaluator(to_trace24(h, P.mesh().size(), "h"), to_trace24(b, P.mesh().size(), "b"), inc, src, o);
+                 return e;
+             }, "h"_a, "b"_a, "incident"_a, "source_region"_a, "options"_a = curved_near_field_options(), py::keep_alive<0, 1>(),
+             "allgemein: Quelle im Gebiet source_region, b = rechte Seite aller Flaechen")
+        .def("emitter_force", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, real delta) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.emitter_force(hv, r0, p, md, delta); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "delta"_a = 1e-3, "Kraft auf den Emitter (nur Streufeld; auch im chiralen Quellgebiet, v0.72)")
+        .def("radiated_momentum", [](const CurvedLayeredScatteringProblem& P, const CArr& h, const Vec3& r0, const CVec3& p, const CVec3& md, int nt) {
+                 auto hv = to_trace24(h, P.mesh().size(), "h");
+                 return nogil([&] { return P.radiated_momentum(hv, r0, p, md, nt); });
+             }, "h"_a, "r0"_a, "p"_a, "md"_a = CVec3{}, "ntheta"_a = 32, "abgestrahlter Impuls je Helizitaetskanal (Impulsbilanz)")
+        .def("locate", [](const CurvedLayeredScatteringProblem& P, const RArr& pts) {
+                 auto x = to_points(pts);
+                 const auto reg = nogil([&] { return P.locate(x); });
+                 return py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+             }, "points"_a, "Gebiet je Punkt (0 = Aussenraum)")
         .def_property_readonly("mesh", &CurvedLayeredScatteringProblem::mesh, py::return_value_policy::reference_internal, "alle Flaechen")
         .def("surface_begin", &CurvedLayeredScatteringProblem::surface_begin, "s"_a)
         .def_property_readonly("T", &CurvedLayeredScatteringProblem::T, py::return_value_policy::reference_internal)

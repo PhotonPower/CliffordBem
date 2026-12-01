@@ -189,7 +189,8 @@ Zeitkonvention exp(-i omega t), Absorption Im eps > 0.
         .field("max_kdiam", &HMatrixParams::max_kdiam, "|k| diam <= max_kdiam")
         .field("mode", &HMatrixParams::mode, "AcaMode")
         .field("aca_plus", &HMatrixParams::aca_plus, "ACA+ statt teilpivotisierter ACA")
-        .field("single_precision", &HMatrixParams::single_precision, "Eintraege als complex<float> speichern (halber Speicher)");
+        .field("single_precision", &HMatrixParams::single_precision, "Eintraege als complex<float> speichern (halber Speicher)")
+        .field("point_aca", &HMatrixParams::point_aca, "gekruemmte Elemente: ACA auf Quadraturpunkten statt auf Elementpaaren");
     ParamClass<EntryParams>(m, "EntryParams", "Parameter der Eintragsauswertung (Nahfeldquadratur)")
         .field("near_factor", &EntryParams::near_factor, "Nahpaar, wenn Schwerpunktabstand < near_factor * max(h_i, h_j)")
         .field("near_subdivision", &EntryParams::near_subdivision, "feste aeussere Regel: sub^2 * 7 Punkte")

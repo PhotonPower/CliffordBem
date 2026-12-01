@@ -53,10 +53,12 @@ void PlaneWaveField::eval(const Vec3& x, CVec3& E, CVec3& H) const {
 }
 
 // --- Dipol ---------------------------------------------------------------------------------------------------------------
-DipoleField::DipoleField(const Medium& m, real omega, const Vec3& r0, const CVec3& p, const CVec3& md) : m_(m), omega_(omega), r0_(r0), p_(p), md_(md) {
-    if (std::abs(m.chi) > 0) throw std::invalid_argument("DipoleField: chirales Medium nicht unterstuetzt");
+DipoleField::DipoleField(const Medium& m, real omega, const Vec3& r0, const CVec3& p, const CVec3& md) : m_(m), omega_(omega), r0_(r0), p_(p), md_(md) {}
+// chirales Medium seit v0.69 (chiral_dipole_field); achiral unveraendert dipole_field
+void DipoleField::eval(const Vec3& x, CVec3& E, CVec3& H) const {
+    if (std::abs(m_.chi) > 0) chiral_dipole_field(m_, omega_, r0_, p_, x, E, H, md_);
+    else dipole_field(m_, omega_, r0_, p_, x, E, H, md_);
 }
-void DipoleField::eval(const Vec3& x, CVec3& E, CVec3& H) const { dipole_field(m_, omega_, r0_, p_, x, E, H, md_); }
 
 // --- Strahl --------------------------------------------------------------------------------------------------------------
 BeamField BeamField::focused(const Medium& m, real omega, const Vec3& focus, real NA, real f0, const CVec3& pp, int nt, int np) {

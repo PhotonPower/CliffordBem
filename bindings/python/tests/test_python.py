@@ -269,6 +269,25 @@ def test_dipole_and_beams():
 
 
 # --- Geschichtete Probleme ------------------------------------------------------------------------------------------------------
+def test_layered_interior_fields():
+    """Felder in Kernen und Schichten fuer ebene Elemente (v0.74): Gebiete, Aussenpunkt wie exterior_near_field, Kernfeld
+    ungleich null, Darstellung des Kerns ausserhalb klein."""
+    om, so = 0.5, cb.SolveOptions(tol=1e-9)
+    g = cb.LayeredGeometry(WATER)
+    ids = g.add_coated_body(cb.make_icosphere(4), GOLD, [cb.Coating(0.2, cb.Medium(eps=2.25))])
+    P = cb.LayeredScatteringProblem(g, om)
+    r = P.solve_plane_wave(Z, X, so)
+    x = np.array([[2.0, 0, 0], [0, 0, 1.1], [0.3, 0, 0]])
+    assert list(P.locate(x)) == [0, ids[0], ids[1]]
+    n = P.near_field(r.h, Z, X, x)
+    f = cb.exterior_near_field(P.exterior_mesh, P.exterior_trace(r.h), WATER, om, Z, X, x[:1])
+    assert np.array_equal(n["E"][0], f["E"][0]) and list(n["region"]) == [0, ids[0], ids[1]] and n["enhancement"][2] > 0
+    F = P.region_representation(ids[1], r.h, x)
+    assert np.abs(F[2]).max() > 50 * np.abs(F[0]).max()
+    b = cb.plane_wave_trace(P.exterior_mesh, WATER, om, Z, X)              # derselbe Weg wie solve_plane_wave
+    assert np.allclose(P.solve_rhs(b, so).h, r.h, rtol=0, atol=1e-12 * np.abs(r.h).max())
+
+
 def test_layered_neutral():
     """Neutrale Schicht (Medium = Aussenmedium): Duennschicht exakt ohne Wirkung, Zweitor und exakte Rechnung bis auf die
     Diskretisierung der zusaetzlichen Flaeche (wie tests/test_thin_layer.cpp und tests/test_twoport.cpp)."""
@@ -676,6 +695,119 @@ def test_curved_layered():
     assert abs(r.sigma_ext / (np.pi * 1.44) / 0.95996079 - 1) < 2e-3, r
     assert len(r.h) == 24 * 160 and r.iterations > 0
     assert raises(ValueError, g.add_layered_body, [q2], [gold, glass])
+    # Aussenraum (v0.65): Rand = Schale (Flaeche 0), Spur darauf, Nahfeld mit Markierung, solve_rhs = solve_plane_wave
+    me = P.exterior_mesh
+    assert len(me) == 80 and P.exterior_medium.eps == 1.0
+    he = P.exterior_trace(r.h)
+    assert np.array_equal(he, r.h[:24 * 80])
+    f = cb.exterior_near_field_curved(me, he, P.exterior_medium, 0.5, Z, X, np.array([[2.0, 0, 0], [1.1, 0, 0]]))
+    assert list(f["inside"]) == [False, True] and f["enhancement"][0] > 0
+    b = cb.project_incident_curved(me, cb.PlaneWaveField(P.exterior_medium, 0.5, Z, X), P.exterior_medium)
+    rr = P.solve_rhs(b, options=so)
+    assert np.abs(rr.h - r.h).max() < 1e-12 * np.abs(r.h).max() and rr.sigma_ext == 0
+    assert raises(ValueError, P.solve_rhs, r.h)
+    # Felder in Kernen und Schichten (v0.66): Gebiete, Aussenpunkt wie exterior_near_field_curved, Kernfeld = Python-Feld
+    x = np.array([[2.0, 0, 0], [0, 0, 1.1], [0.3, 0, 0]])
+    assert list(P.locate(x)) == [0, 1, 2]
+    n = P.near_field(r.h, Z, X, x)
+    assert list(n["region"]) == [0, 1, 2] and not n["inside"].any()
+    assert np.allclose(n["E"][0], f["E"][0], rtol=1e-14, atol=0)
+    om = 0.5
+    npy = P.near_field(r.h, b, cb.PythonPlaneWave(P.exterior_medium, om, Z, X), x)
+    nc = P.near_field(r.h, b, cb.PlaneWaveField(P.exterior_medium, om, Z, X), x)
+    assert np.allclose(npy["E"], nc["E"], rtol=1e-13, atol=0) and np.allclose(npy["enhancement"], nc["enhancement"], rtol=1e-13)
+    assert np.array_equal(npy["E"][1:], nc["E"][1:])                   # innen ohne einfallendes Feld
+    F = P.region_representation(2, r.h, x)
+    assert F.shape == (3, 8) and np.abs(F[2]).max() > 100 * np.abs(F[0]).max()   # Kern: Feld im Kern, ausserhalb (fast) null
+    assert raises(ValueError, P.region_representation, 0, r.h, x)
+    # Dipol in der Schale (v0.67): rechte Seite nur am Rand der Schale, Raten, Feld; chirale Schale (v0.69)
+    r0, pz = (0.0, 0.0, 1.1), (0.0, 0.0, 1.0)
+    bd, reg = P.dipole_rhs(r0, pz)
+    assert reg == 1 and len(bd) == 24 * 160 and np.abs(bd).max() > 0
+    rd = P.solve_dipole(r0, pz, options=so)
+    R = P.dipole_rates(rd.h, r0, pz)
+    assert R.total > 0 and R.radiative > 0 and R.nonradiative > 0          # Goldkern absorbiert
+    nf = P.dipole_near_field(rd.h, r0, pz, (0, 0, 0), np.array([[0, 0, 1.15], [0, 0, 2.0]]))
+    assert list(nf["region"]) == [1, 0] and nf["enhancement"][0] > nf["enhancement"][1]
+    b2 = cb.project_point_source_curved(q2, cb.DipoleField(cb.Medium(eps=2.0), 0.5, (0, 0, 1.3), pz), cb.Medium(eps=2.0), (0, 0, 1.3))
+    assert len(b2) == 24 * 80
+    gc = cb.CurvedLayeredGeometry()
+    gc.add_coated_body(q2, gold, [cb.Coating(0.2, cb.Medium(eps=2.25, chi=0.1))])
+    Pc = cb.CurvedLayeredScatteringProblem(gc, 0.5)
+    assert Pc.dipole_rhs(r0, pz)[1] == 1
+    Rc = Pc.dipole_rates(Pc.solve_dipole(r0, pz, options=so).h, r0, pz)
+    assert Rc.total > 0 and Rc.radiative > 0 and abs(Rc.glum_free) > 0     # linearer Dipol im chiralen Medium: g_lum frei != 0
+    E, H = cb.DipoleField(cb.Medium(eps=2.25, chi=0.1), 0.5, (0, 0, 0), pz).eval(np.array([0.3, 0.2, 0.5]))
+    assert np.isfinite(E).all() and np.isfinite(H).all()
+    # Raten im chiralen Aussenraum (v0.70): Kugel aus dem Aussenmedium ist unsichtbar
+    host = cb.Medium(eps=1.7689, chi=0.05)
+    gu = cb.CurvedLayeredGeometry(host)
+    gu.add_body(q2, host)
+    Pu = cb.CurvedLayeredScatteringProblem(gu, 0.5)
+    Ru = Pu.dipole_rates(Pu.solve_dipole((0, 0, 1.3), pz, options=so).h, (0, 0, 1.3), pz)
+    assert abs(Ru.total - 1) < 1e-8 and abs(Ru.radiative - 1) < 1e-8 and abs(Ru.glum - Ru.glum_free) < 1e-4, Ru
+    # Kraefte (v0.71): Auswerter mit force_on_sphere, abgestrahlter Impuls, Emitterkraft im chiralen Gebiet abgelehnt
+    ev = P.plane_wave_evaluator(r.h, Z, X)
+    F = cb.force_on_sphere(ev, P.exterior_medium, (0, 0, 0), 1.5)
+    assert F.shape == (3,) and F[2] > 0                                  # Strahlungsdruck in Einfallsrichtung
+    hd = P.solve_dipole(r0, pz, options=so).h
+    ed = P.dipole_field_evaluator(hd, r0, pz)
+    assert ed(np.array([[0, 0, 2.0]]))["E"].shape == (1, 3)
+    assert P.radiated_momentum(hd, r0, pz).shape == (3,)
+    assert P.emitter_force(hd, r0, pz).shape == (3,)
+    pc = (1.0, 1j, 0.0)                                                    # zirkular: Rueckstoss im chiralen Medium (v0.72)
+    hu = Pu.solve_dipole((0, 0, 1.3), pc, options=so).h
+    Pi = Pu.radiated_momentum(hu, (0, 0, 1.3), pc)
+    assert np.allclose(Pi, cb.free_dipole_recoil(host, 0.5, pc), rtol=1e-5, atol=0)
+    assert np.allclose(Pu.emitter_force(hu, (0, 0, 1.3), pc), -Pi, rtol=1e-3, atol=0)
+    # duenne Schicht erster Ordnung (v0.73): ohne Schicht wie add_body, mit Schicht eine Wirkung in Richtung Aden-Kerker
+    gt = cb.CurvedLayeredGeometry()
+    assert gt.add_thin_coated_body(q2, gold, [cb.Coating(0.01, glass)]) == 1 and len(gt.thin[0]) == 1
+    st = cb.CurvedLayeredScatteringProblem(gt, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    g0 = cb.CurvedLayeredGeometry()
+    g0.add_body(q2, gold)
+    s0 = cb.CurvedLayeredScatteringProblem(g0, 0.5).solve_plane_wave(d=Z, p=X, options=so).sigma_ext
+    assert 0.5 * 0.09 < st - s0 < 1.5 * 0.09, (st, s0)                    # Aden-Kerker: Wirkung 0,0900 (grobes Netz)
+    assert raises(IndexError, gt.add_thin_coating, 5, [cb.Coating(0.01, glass)])
+    gc2 = cb.CurvedLayeredGeometry()                                       # chirale duenne Schicht (v0.75): CD != 0
+    gc2.add_thin_coated_body(q2, gold, [cb.Coating(0.01, cb.Medium(eps=2.25, chi=0.1))])
+    Pc2 = cb.CurvedLayeredScatteringProblem(gc2, 0.5)
+    cdv = (Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, 1), options=so).sigma_ext
+           - Pc2.solve_plane_wave(d=Z, p=cb.circular_polarization(Z, -1), options=so).sigma_ext)
+    assert 0.5 * 1.07e-3 < cdv < 1.5 * 1.07e-3, cdv                     # Mie: CD = 1,072e-3
+
+
+def test_type_stubs():
+    """Typ-Stubs (v0.68): _cbem.pyi neben dem Modul, gueltiges Python, jeder oeffentliche Name des Moduls und jede Methode
+    der Klassen darin (sonst veraltet: tools/make_stubs.py ausfuehren), py.typed vorhanden."""
+    import ast
+    pkg = os.path.dirname(cb.__file__)
+    path = os.path.join(pkg, "_cbem.pyi")
+    assert os.path.exists(path) and os.path.exists(os.path.join(pkg, "py.typed")), pkg
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    top, members = set(), {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            top.add(node.name)
+            members[node.name] = {n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))} | \
+                                 {t.id for n in node.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+                                  for t in (n.targets if isinstance(n, ast.Assign) else [n.target]) if isinstance(t, ast.Name)}
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            top.add(node.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                if isinstance(t, ast.Name):
+                    top.add(t.id)
+    names = {n for n in dir(cb._cbem) if not n.startswith("_")}
+    missing = sorted(names - top)
+    assert not missing, "Stub veraltet (tools/make_stubs.py): fehlt " + ", ".join(missing)
+    for cls, mem in members.items():
+        obj = getattr(cb._cbem, cls, None)
+        if obj is None or not isinstance(obj, type):
+            continue
+        public = {n for n, v in vars(obj).items() if not n.startswith("_")}
+        miss = sorted(public - mem)
+        assert not miss, f"Stub veraltet (tools/make_stubs.py): {cls} ohne " + ", ".join(miss)
 
 
 def test_gmsh_second_order():

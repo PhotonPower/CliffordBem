@@ -268,3 +268,11 @@ Schur-Form; Residuum 10⁻¹³ bei n = 80). `use_gcrodr(k, m)` in `ScatteringPro
   Elektronentunneln); das ist eine Grenze der Physik, nicht der Numerik.
 - Die Orientierungsmittelung (γ⊥ + 2γ∥)/3 gilt für die Kugel und für schnell rotierende Emitter; für feste, zufällig
   orientierte Emitter wäre die Quantenausbeute je Orientierung zu mitteln.
+
+## Dipol im chiralen Medium (v0.69)
+
+`chiral_dipole_field` liefert das Feld eines elektrischen und magnetischen Dipols im Pasteur-Medium, `free_dipole_im` die
+Strahlungsrückwirkung des freien Dipols (Leistung je Helizität). Herleitung und Prüfung stehen in `results_curved.md`,
+Abschnitt „Dipole in chiralen Gebieten (v0.69)“. Genutzt wird das Feld von `DipoleField` und damit von `solve_dipole` für
+gekrümmte geschichtete Körper; dort seit v0.70 auch Raten im chiralen Außenraum (je Helizitätskanal). Die Raten der ebenen
+Elemente (`dipole_rates`) lehnen ein chirales Außenmedium weiter ab.

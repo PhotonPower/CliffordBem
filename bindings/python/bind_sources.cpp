@@ -1,5 +1,6 @@
 // Python-Anbindung: Anregungen, Fernfeld, Extinktion, Nahfeld, Dipole, optische Kraefte (v0.42).
 #include "common.hpp"
+#include "cbem/problems/layered_problem.hpp"
 
 #include "cbem/geometry/quadrature.hpp"
 #include "cbem/sources/chiral_incidence.hpp"
@@ -329,6 +330,19 @@ liefert dasselbe dict wie exterior_near_field.
     m.def("dipole_field", [](const Medium& md, real omega, const Vec3& r0, const CVec3& p, const RArr& x, const CVec3& mdip) {
               return eval_fields(x, [&](const Vec3& q, CVec3& E, CVec3& H) { dipole_field(md, omega, r0, p, q, E, H, mdip); });
           }, "medium"_a, "omega"_a, "r0"_a, "p"_a, "x"_a, "md"_a = CVec3{}, "(E, H) des Dipols an einem Punkt oder an Punkten (M, 3)");
+    m.def("chiral_dipole_field", [](const Medium& md, real omega, const Vec3& r0, const CVec3& p, const RArr& x, const CVec3& mdip) {
+              return eval_fields(x, [&](const Vec3& q, CVec3& E, CVec3& H) { chiral_dipole_field(md, omega, r0, p, q, E, H, mdip); });
+          }, "medium"_a, "omega"_a, "r0"_a, "p"_a, "x"_a, "md"_a = CVec3{},
+          "(E, H) des Dipols im Pasteur-Medium (v0.69; chi = 0 wie dipole_field)");
+    m.def("free_dipole_recoil", [](const Medium& md, real omega, const CVec3& p, const CVec3& mdip) {
+              return free_dipole_recoil(md, omega, p, mdip);
+          }, "medium"_a, "omega"_a, "p"_a, "md"_a = CVec3{},
+          "abgestrahlter Impuls je Zeit des freien Dipols (Rueckstoss = -Pi), auch im chiralen Medium (v0.72)");
+    m.def("free_dipole_im", [](const Medium& md, real omega, const CVec3& p, const CVec3& mdip) {
+              real Pp = 0, Pm = 0; const real v = free_dipole_im(md, omega, p, mdip, &Pp, &Pm);
+              return py::make_tuple(v, Pp, Pm);
+          }, "medium"_a, "omega"_a, "p"_a, "md"_a = CVec3{},
+          "Im[conj(p).E_0 + conj(m).H_0] des freien Dipols (Leistung = omega/2 mal Wert) und Anteile der Helizitaeten +1, -1 (v0.69)");
     m.def("project_dipole", [](const TriangleMesh& me, const Medium& md, real omega, const Vec3& r0, const CVec3& p, int max_sub,
                                const CVec3& mdip) {
               return to_numpy(nogil([&] { return project_dipole(me, md, omega, r0, p, max_sub, mdip); }));
@@ -431,6 +445,20 @@ liefert dasselbe dict wie exterior_near_field.
           }, "outer"_a, "h"_a, "medium"_a, "omega"_a, "d"_a, "p"_a, "points"_a, "delta"_a, "options"_a = NearFieldOptions{});
     m.def("dipole_particle_force", &dipole_particle_force, "g"_a, "alpha"_a, "medium"_a, "omega"_a,
           "Kraft auf ein kleines (auch chirales) Teilchen in Dipolnaeherung");
+
+    // Nachtrag zu LayeredScatteringProblem (v0.74): Ueberladung mit einem einfallenden Feld des Kerns erst hier, nachdem
+    // IncidentField registriert ist (sonst stuende der C++-Typ in der Signatur)
+    {
+        auto cls = py::reinterpret_borrow<py::class_<LayeredScatteringProblem>>(py::type::of<LayeredScatteringProblem>());
+        cls.def("near_field", [](const LayeredScatteringProblem& P, const CArr& h, const CArr& b, const IncidentField& inc, const RArr& pts,
+                                 const NearFieldOptions& o) {
+                    auto hv = to_trace(h, P.mesh().size(), "h"); auto bv = to_trace(b, P.exterior_mesh().size(), "b"); auto x = to_points(pts);
+                    std::vector<int> reg;
+                    py::dict r = near_field_to_dict(nogil([&] { return P.near_field(hv, bv, inc, x, o, &reg); }));
+                    r["region"] = py::array_t<int>(static_cast<py::ssize_t>(reg.size()), reg.data());
+                    return r;
+                }, "h"_a, "b"_a, "incident"_a, "points"_a, "options"_a = NearFieldOptions{}, "dasselbe fuer ein einfallendes Feld des Kerns");
+    }
 }
 
 }  // namespace cbem::py_bind

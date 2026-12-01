@@ -1,4 +1,4 @@
-# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60)
+# Gekrümmte Elemente: Messung (Stufe 1, v0.44), lineare Dichten (Stufe 2a, v0.45), quadratische Geometrie (Stufe 1b, v0.46), gekrümmte Elemente im Kern (Stufe 2b, v0.47), Gmsh-Netze zweiter Ordnung (v0.48), schnellere Nahquadratur (v0.49), schnellere H-Matrix (v0.50), schnellere Geometrie (v0.51), Gauß-Regeln in der Nahquadratur (v0.52), anisotropes Sauter-Schwab (v0.53), schnelleres H-Matrix-Produkt (v0.54), ACA-Toleranz (v0.56), gepaartes Sauter-Schwab und H-Matrix (v0.57), Nahfeld und Kräfte (v0.58), chirales Außenmedium (v0.59), Nahfeldkosten und Python-Felder (v0.60), ACA auf Quadraturpunkten (v0.64), Nahfeld und Kräfte für geschichtete Körper (v0.65), Felder in Kernen und Schichten (v0.66), Dipole in Schichten (v0.67), Dipole in chiralen Gebieten (v0.69), Dipolraten im chiralen Außenraum (v0.70), Kräfte bei beliebiger Anregung (v0.71), Dipolkraft im chiralen Medium (v0.72), dünne Schichten erster Ordnung (v0.73), chirale dünne Schichten (v0.75)
 
 **Frage.** Lohnen gekrümmte Elemente? Vorab war geschätzt worden, dass der Fehler der Kugelstreuung zu rund 90 % aus der
 Geometrie (eingeschriebenes Polyeder) stammt und gekrümmte Elemente ihn etwa zehnfach senken. Grundlage war ein Vergleich
@@ -1130,3 +1130,352 @@ Regel nötig.
 
 **Prüfung** (`test_curved_layered`, Teil 5): Einträge über eine Schicht d = 0,02 (d/h = 0,07) mit der Voreinstellung gegen die
 Referenz 1,3·10⁻⁶ je Paar; Nahfeldpunkte mit polar 10 × 8: 1,4·10⁻⁷ (adaptiv 6,1·10⁻⁶ in Höhe 0,3).
+
+## ACA auf Quadraturpunkten (v0.64)
+
+**Idee** (Messung nach v0.57, `prototype/curved/point_aca.cpp`): In einem zulässigen Block rechnet `block_far` mit der
+7-Punkt-Regel je Element. Die sieben Komponenten hängen linear von den vier Kernwerten G = (s, v z_x, v z_y, v z_z) ab, mit
+Koeffizienten aus der Normalen n(y_q):
+
+  K_c^{ab}(s, t) = Σ_p Σ_q (w ψ_a)(x_p) (w ψ_b)(y_q) A_c(G(x_p − y_q), n(y_q)).
+
+Die ACA auf Elementpaaren wertet für jede Zeile eine ganze Elementzeile aus (7 × 7 Punktpaare je Element) und berechnet bei
+Blöcken von im Mittel 22 × 22 Elementen und Rang 15 fast jedes Paar. Die ACA auf den Punkten approximiert stattdessen G
+(Zeilen: Punkte x, Spalten: (Kernwert, Punkt y)), wie die gemeinsame ACA der ebenen Elemente, und braucht etwa fünfmal
+weniger Kernauswertungen.
+
+**Umsetzung** (`HMatrixParams::point_aca`, nur `CurvedHMatrix`): ACA bzw. ACA+ auf G mit derselben Toleranz, dann
+
+- U(3 s + a, k) = Σ_p (w ψ_a)(x_p) u_k(x_p),
+- V(c n + 3 t + b, k) = Σ_q (w ψ_b)(y_q) A_c(w_k(y_q), n(y_q)),
+
+also dieselbe Darstellung wie bisher (U: m × r, V: 7n × r), danach dieselbe Nachkompression. Produkt, einfache Genauigkeit
+und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespeichert, Zeilen lesen dort mit. Nicht mit
+`exact_in_lowrank` (dort Elementebene). Voreinstellung zunächst aus.
+
+**Genauigkeit** (`test_curved`, Teil 10; 720 Elemente, double, Produkt gegen die Elementebene mit ε = 10⁻¹⁰):
+
+| k | Punkte: Fehler / Rang | Elementpaare: Fehler / Rang | Speicher Punkte / Elementpaare |
+|---|---:|---:|---:|
+| 0,5 (außen) | 3,5·10⁻⁸ / 12,5 | 3,6·10⁻⁸ / 12,5 | 1,000 |
+| 0,09 + 1,66i (Gold) | 1,4·10⁻⁸ / 12,9 | 1,4·10⁻⁸ / 12,9 | 1,000 |
+
+σ_ext der Goldkugel (320 Elemente) ändert sich um 7,9·10⁻⁹ relativ, weit unter der Quadratur (≈ 2·10⁻⁸).
+
+**Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
+wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.
+
+## Nahfeld und Kräfte für geschichtete Körper (v0.65)
+
+Das Feld im Außenraum hängt nur von der Spur auf seinem Rand ab, also auf den äußeren Flächen aller Körper.
+`CurvedLayeredScatteringProblem` gibt diesen Rand (`exterior_mesh()`, nach außen orientiert, eigene Nummerierung) und die
+Gesamtspur darauf (`exterior_trace(h)`) heraus. Damit arbeiten `exterior_near_field_curved`, `make_near_field_eval_curved`,
+`make_plane_wave_eval_curved` und die Kraftfunktionen unverändert wie beim homogenen Körper. Punkte innerhalb der äußeren
+Flächen, auch in den Schichten, werden als innen markiert. `solve_rhs(be)` nimmt die Spur eines beliebigen einfallenden
+Feldes auf `exterior_mesh()` (z. B. `project_incident_curved`: Strahlen, Dipole außerhalb, Felder aus Python).
+
+**Prüfung** (`test_curved_layered`, Teil 6; Goldkern Radius 1 mit Glasschale bis 1,2 in Wasser, ωa = 0,5; Referenzen
+`tools/mie_nearfield.py` und `tools/mie_force.py` mit geschichteter Kugel, an der homogenen Goldkugel gegen
+`test_curved_near_field` gegengeprüft):
+
+| Elemente je Fläche | Nahfeld \|E\|² und C, 4 Punkte 1,25–2,0 (zirkular) | Strahlungsdruck, Kugel r = 1,5 | Parallelfläche gegen Kugel |
+|---:|---:|---:|---:|
+| 320 | 0,76 % | −0,108 % | 1,0·10⁻⁵ |
+| 720 | 0,19 % | −0,023 % | 1,2·10⁻⁶ |
+
+Die Fehler fallen um den Faktor 4,0 bzw. 4,8 (O(h⁴) wäre 5,1), wie beim homogenen Körper (v0.58). Dazu: `solve_rhs` mit der
+Projektion der ebenen Welle gleich `solve_plane_wave` (1,6·10⁻¹⁵), zwei Körper ohne Schicht gleich `CurvedScatteringProblem`
+(2·10⁻¹⁵), Punkt in der Schale als innen markiert, keine Querkraft. Python: `exterior_mesh`, `exterior_trace`,
+`exterior_medium`, `solve_rhs`.
+
+**Offen:** Felder in Kernen und Schichten (Cauchy-Integrale der Spuren auf dem Rand des jeweiligen Gebiets mit dessen Medium;
+es fehlt auch eine Referenz, `tools/mie_nearfield.py` rechnet nur außen), Dipole in Schichten.
+
+## Felder in Kernen und Schichten (v0.66)
+
+`CurvedLayeredScatteringProblem::near_field` liefert das Gesamtfeld an beliebigen Punkten, auch in Kernen und Schichten.
+Jeder Punkt wird dem Gebiet zugeordnet, in dem er liegt: der innersten umschließenden Fläche, bestimmt über die Windungszahl
+am Sehnennetz (`locate`). Das Feld eines inneren Gebiets R ist die Cauchy-Darstellung aus den Spuren auf seinem Rand, mit
+dem Medium von R und im chiralen Fall je Helizität mit k_±:
+
+  F(x) = Σ_s ∫_s Φ_{k_R}(x − y) ν(y) u_s(y) dS_y,
+
+mit ν = n und u = h an Flächen in R, ν = −n und u = J_G h an Flächen um R. Für den Außenraum ist das die bisherige Formel
+mit dem einfallenden Feld (v0.65). `region_representation(r, h, x)` gibt die Darstellung eines Gebiets an beliebigen Punkten.
+Außerhalb von R muss sie verschwinden (Nullfeld); das prüft Spuren und Vorzeichen unabhängig von einer Referenz.
+
+**Referenz:** `tools/mie_nearfield.py` rechnet seit v0.66 auch innerhalb einer homogenen Kugel (`fields_inside`;
+Bohren-Huffman c_n, d_n). Selbsttests: Eine Kugel aus dem Außenmedium hat innen die ebene Welle (2·10⁻¹⁵); an der
+Goldkugel sind E_t, H_t und εE_n zwischen innen und außen stetig (bis 3·10⁻⁹ bei ±10⁻⁹ Abstand). Für geschichtete Kugeln
+gibt es innen keine Referenz; dort prüfen die Stetigkeit an den Grenzflächen und das Nullfeld.
+
+**Prüfung** (`test_curved_layered`, Teil 7; Wasser, ωa = 0,5, zirkular):
+
+| Fall | 320 Elemente je Fläche | 720 Elemente je Fläche |
+|---|---:|---:|
+| Goldkugel innen gegen Mie, \|E\|² und C an 4 Punkten (r = 0,5 … 0,85) | 0,190 % | 0,040 % |
+| Kern-Schale (Glas), Stetigkeit E_t / H_t, größte Abweichung | 1,0·10⁻² / 1,7·10⁻³ | 4,3·10⁻³ / 1,4·10⁻³ |
+| Kern-Schale (chirales Glas, χ = 0,1), Stetigkeit E_t / H_t | | 4,3·10⁻³ / 1,5·10⁻³ |
+| Nullfeld der inneren Gebiete, bezogen auf das Feld darin (Glas / chiral) | | 8,9·10⁻⁵ / 8,9·10⁻⁵ |
+
+Innen konvergiert das Feld wie außen etwa mit O(h⁴) (Faktor 4,75). Die Stetigkeit wird an der Fläche aus den Abständen
+δ = 0,02 und 2δ extrapoliert; ohne Extrapolation läge sie bei 2–4·10⁻². Die Abweichung hängt zwischen δ = 0,04 und 0,01
+kaum von δ ab und fällt von 320 auf 720 Elemente an der Goldfläche um den Faktor 1,95 (O(h²): 2,25). Direkt an der Fläche
+konvergiert das Feld also wie der lokale Fehler der linearen Dichten; erst in einigen Elementgrößen Abstand gilt O(h⁴).
+Punkte näher als die Wölbung der Elemente (bei 320 Elementen etwa 0,02) werden als zu nah markiert; dort ist auch die
+Zuordnung zum Gebiet unsicher.
+
+Python: `near_field` (ebene Welle, Kernfeld oder Feld aus Python; das Python-Feld kommt nur im Außenraum dazu), dict mit
+`region`; `region_representation`, `locate`.
+
+**Offen:** dasselbe für ebene Elemente (`LayeredScatteringProblem`), Dipole in Schichten (Quelle in einem inneren Gebiet:
+rechte Seite auf dessen Rand, Feld der Quelle im Gebiet dazu).
+
+## Dipole in Schichten, im Kern und außen (v0.67)
+
+**Formulierung.** Die Quelle liegt in einem achiralen Gebiet R₀ (Schicht, Kern oder Außenraum). Dort ist das Feld das
+Dipolfeld im Medium von R₀ plus ein in R₀ quellfreies Feld. Die Gebietsprojektion ½(u − E_{R₀}(σu)) lässt das Dipolfeld
+unverändert, denn es ist im Komplement von R₀ monogen (für das unbeschränkte Komplement mit Ausstrahlung bei k_{R₀}), und
+annulliert den quellfreien Anteil. Die rechte Seite ist daher an jeder Fläche des Randes von R₀ die Spur des Dipolfeldes,
+egal ob R₀ innen oder außen an der Fläche liegt; alle anderen Gebiete sind quellfrei. Für den Außenraum ist das die
+bisherige Anregung. Im Quellgebiet wird die Dipolspur von der Spur auf seiner Seite abgezogen und das Dipolfeld addiert
+(`near_field_source`), sonst wie v0.66.
+
+**Projektion** (`project_point_source_curved`): je Element sub = clamp(⌈4h/Abstand⌉, 2, 24) Teildreiecke mit je 7 Punkten
+auf der gekrümmten Fläche, wie `project_dipole` für ebene Elemente.
+
+**Raten** (`dipole_rates`): gesamt aus dem Streufeld am Dipolort (Darstellung von R₀ aus Spur minus Dipolspur), relativ
+zum freien Dipol in R₀; strahlend aus dem Fernfeld im Außenraum, P_rad = √ε_a/2 ∫|E_∞|² dΩ, bezogen auf
+P₀ = ωk³(|p|²/ε + |m|²/μ)/(12π) in R₀ (für den Dipol im Außenraum dasselbe wie das numerische P₀ der ebenen Elemente);
+nicht strahlend = gesamt − strahlend. Helizitätsanteile und g_lum wie `dipole_rates`.
+
+**Prüfung** (Wasser, ωa = 0,5; Mie: `tools/mie_dipole.py`, Dipol bei r = 1,3 vor der Goldkugel, Abstand 0,3):
+
+| Fall | 320 | 720 | 1 280 Elemente je Fläche |
+|---|---:|---:|---:|
+| außen, tangential, gesamt / strahlend gegen Mie | +21,1 % / +0,22 % | +3,94 % / +0,009 % | +1,12 % / +0,003 % |
+| außen, radial, gesamt / strahlend | +0,99 % / −0,11 % | +0,38 % / −0,031 % | +0,17 % / −0,010 % |
+| neutrale Schale (Wasser bis 1,4, Dipol darin), tangential | +22,0 % / −2,4 % | +4,32 % / −0,70 % | +1,24 % / −0,21 % |
+| neutrale Schale, radial | +1,21 % / +0,51 % | +0,45 % / +0,10 % | +0,19 % / +0,025 % |
+| verlustfrei (Kern ε = 4, Glas bis 1,2), Dipol in der Schale r = 1,1: nicht strahlend / gesamt | −3,4·10⁻² | −6,9·10⁻³ | −1,7·10⁻³ |
+| dasselbe, Dipol im Kern r = 0,5 | 2,4·10⁻⁴ | 5,0·10⁻⁵ | 1,6·10⁻⁵ |
+| Reziprozität p₂·E₁(x₂) = p₁·E₂(x₁), Schale–außen / Schale–Kern | 2,7·10⁻² / 4,3·10⁻³ | 1,8·10⁻² / 2,1·10⁻³ | 7,0·10⁻³ / 1,5·10⁻⁴ |
+
+Der Abstand 0,3 ist bei 320 Elementen etwa eine Elementgröße; erst ab h ≈ d/2 wird die Konvergenz asymptotisch, zuletzt
+etwa O(h⁴) (Faktor 3,5 von 720 auf 1 280; O(h⁴): 3,2). Der Dipol in der neutralen Schale verhält sich wie der außen; der
+Rest stammt von der zusätzlichen Fläche 0,1 neben dem Dipol. Am langsamsten konvergiert die Reziprozität für einen Dipol
+0,08 unter der äußeren Fläche. Für Emitter dicht an einer Fläche gilt wie bei ebenen Elementen: Das Netz braucht dort
+Elemente deutlich kleiner als der Abstand.
+
+Test `test_curved_layered`, Teil 8 (720 Elemente je Fläche). Python: `solve_dipole`, `dipole_rhs`, `dipole_rates`,
+`dipole_near_field`, `project_point_source_curved`.
+
+**Offen:** Dipole in chiralen Gebieten (Dipolfeld je Helizität), konform zum Emitter verdichtete gekrümmte Netze.
+
+## Dipole in chiralen Gebieten (v0.69)
+
+**Feld des Dipols im Pasteur-Medium** (`chiral_dipole_field`, D = εE + iχH, B = μH − iχE). Zwei ebene Helizitätswellen
+mit k_± des achiralen Dipolfeldes zu überlagern reicht nicht. Die Kopplung über χ ändert schon das Nahfeld: Ein
+elektrischer Dipol erzeugt dort auch H ~ 1/r³. Mit η = √(μ/ε) und n = √(εμ) erfüllt Q_s = E + isηH (s = ±1, Bezeichnung
+wie `circular_polarization`)
+
+  ∇×Q_s = λ_s Q_s + isηJ − M,   λ_s = s k_s,   k_s = ω(n + sχ),
+
+und mit J = −iωp δ, M = −iωm δ (wie `dipole_field`) und a_s = sηωp + iωm folgt
+
+  Q_s = (λ_s² + ∇∇·)(a_s g_s)/λ_s + ∇g_s × a_s,   E = (Q_+ + Q_−)/2,   H = (Q_+ − Q_−)/(2iη).
+
+Für χ = 0 ist das `dipole_field`. Im statischen Grenzfall gilt E ≈ E_stat/(ε − χ²/μ) und H ≈ (iχ/μ)E, wie die direkte
+Lösung von ∇·D = ρ, ∇·B = 0 verlangt. Die abgestrahlte Leistung ist (ω/2)·`free_dipole_im` mit
+
+  Im[p*·E₀ + m*·H₀] = ω/(12π) [ηS₂|p|² + S₂|m|²/η + 2S₁ Im(m*·p)],   S₂ = k₊² + k₋²,   S₁ = k₊² − k₋²;
+
+die beiden Summanden sind die Leistungen je Helizität. Ein linearer Dipol strahlt im chiralen Medium ungleich in die
+Helizitäten: g_lum = 2(k₊² − k₋²)/(k₊² + k₋²).
+
+**Prüfung des Feldes** (`test_dipole`): χ = 0 gegen `dipole_field` 4,7·10⁻¹⁶; Residuum der chiralen Maxwell-Gleichungen
+(Differenzen vierter Ordnung, elektrisch und magnetisch) 6·10⁻¹⁰; Poynting-Fluss durch Kugeln vom Radius 0,5 und 3 gegen
+(ω/2)·`free_dipole_im` 4·10⁻¹⁵; g_lum des linearen Dipols wie die Formel.
+
+**Im Löser:** `DipoleField` nimmt chirale Medien an (achiral unverändert `dipole_field`), `dipole_rhs` damit auch chirale
+Gebiete. Die Raten sind auf den freien Dipol im chiralen Quellmedium bezogen (`free_dipole_im`); g_lum frei kommt dort aus
+den Leistungen je Helizität. Raten im chiralen Außenraum seit v0.70.
+
+**Prüfung im Löser** (`test_curved_layered`, Teil 9; Kern ε = 4, Glasschale bis 1,2 mit χ = ±0,1 in Wasser, Dipol bei
+r = 1,1 in der Schale, 2 × 720 Elemente):
+
+| Prüfung | Ergebnis |
+|---|---:|
+| Energiebilanz (verlustfrei): nicht strahlend / gesamt, radial und tangential | −6,9·10⁻³ (radial), wie achiral |
+| Raten gerade in χ, g_lum ungerade (inversionssymmetrische Kugel, lineares p) | 2,7·10⁻⁸ / 1,0·10⁻⁷ (ACA-Toleranz 10⁻⁶) |
+| χ = 10⁻⁷ gegen achiral | 2,3·10⁻⁸ |
+| Helizitätsdipol m = iηp: g_lum frei aus `free_dipole_im` (χ = 10⁻⁷) gegen Fernfeldmuster (χ = 0) | −2,000000 / −2,000000 |
+| Reziprozität p₂·E₁(x₂) = p₁·E₂(x₁), Schale–außen / Schale–Schale | 1,8·10⁻² / 2,0·10⁻³ |
+
+Die Energiebilanz und die Reziprozität verhalten sich wie im achiralen Fall bei gleichem Netz (v0.67). Bei 320 Elementen
+betrug die Absorption radial −3,4·10⁻² wie achiral; der Rest ist Diskretisierung und konvergiert wie dort.
+
+Python: `chiral_dipole_field`, `free_dipole_im`; `DipoleField` und `solve_dipole` auch in chiralen Gebieten.
+
+**Offen:** Kräfte auf Emitter im chiralen Medium (Raten im chiralen Außenraum seit v0.70).
+
+## Dipolraten im chiralen Außenraum (v0.70)
+
+Im chiralen Außenraum strahlt das Feld in zwei Helizitätskanälen mit verschiedenen Wellenzahlen. Zur Helizität s (wie
+`circular_polarization`) gehört der Projektor P_σ mit σ = −s und k_s = ω(n + sχ) = `Medium::k(ω, σ)`; geprüft an
+`plane_wave_incidence` und `helicity_projector_sign`. Je Kanal ist das Fernfeld P_σ·`far_field_curved`(P_σ h_s, k_s).
+Liegt der Dipol im Außenraum, kommt sein freies Feld im selben Kanal dazu (aus `chiral_dipole_field`):
+
+  E_∞^(s) = k_s [s (x̂×a_s)×x̂ + i x̂×a_s] e^{−ik_s x̂·r₀}/(8π),   a_s = sηωp + iωm.
+
+Für χ = 0 ist die Summe der Kanäle das bisherige Fernfeld des Dipols (k²/ε = kηω). Entgegengesetzte Helizitäten sind in
+gleicher Richtung orthogonal; die Leistung ist daher die Summe der Kanäle, je Kanal √(ε/μ)/2 ∫|E_∞|² dΩ. rad_plus,
+rad_minus und g_lum sind die Kanalleistungen selbst. Achiraler Außenraum: unverändert.
+
+**Prüfung** (`test_curved_layered`, Teil 10; chirales Wasser χ = 0,05, ωa = 0,5, 320 Elemente):
+
+| Prüfung | Ergebnis |
+|---|---:|
+| unsichtbare Kugel (aus dem Außenmedium), Dipol außen bei 1,3: gesamt − 1, strahlend − 1, g_lum − g_lum frei | < 10⁻⁸, < 10⁻⁸, 4·10⁻⁶ |
+| dasselbe, Dipol innen: strahlend − 1 | 1,1·10⁻⁴ |
+| verlustfreie Glaskugel, Dipol bei 1,3: nicht strahlend / gesamt | 3·10⁻⁸ (radial), 8·10⁻⁶ (tangential) |
+| Raten gerade, g_lum ungerade in χ; χ = 10⁻⁷ gegen achiral | 3·10⁻⁹; 4·10⁻¹⁰ |
+| Reziprozität im chiralen Wasser | noch nicht gemessen (Testlauf ausstehend) |
+
+Bei der unsichtbaren Kugel trifft das berechnete Fernfeld des freien Dipols das analytische g_lum (2(P₊ − P₋)/(P₊ + P₋)
+aus `free_dipole_im`, +0,150164). Das bestätigt die Fernfeldformel und die Zuordnung der Kanäle unabhängig voneinander.
+
+**Offen:** Kräfte auf Emitter im chiralen Medium; Dipolraten der ebenen Elemente im chiralen Außenraum.
+
+## Kräfte bei beliebiger Anregung (v0.71)
+
+**Feldauswerter** (`field_evaluator`, `plane_wave_evaluator`, `dipole_field_evaluator`): das Gesamtfeld an beliebigen Punkten
+(`near_field_source`) als `NearFieldEval`. Damit arbeiten `force_on_sphere`, `force_on_offset` (Körper:
+`exterior_mesh().flat`) und `fields_with_gradients` auch bei Dipolanregung und für Emitter in Schichten; im chiralen
+Außenraum mit dem Minkowski-Tensor (v0.36). Die Auswerter halten Kopien von h und b; das Problem muss leben (Python:
+`keep_alive`).
+
+**Kraft auf den Emitter** (`emitter_force`, achirales Quellgebiet): wie bei ebenen Elementen
+F_em = ½Re[Σ p_j ∇E_s,j* + Σ m_j ∇H_s,j*] − (ωk³/12π) Re(p × m*), mit dem Streufeld allein (Dipolspur im Quellgebiet
+abgezogen) und zentralen Differenzen. Chirale Quellgebiete seit v0.72.
+
+**Abgestrahlter Impuls** (`radiated_momentum`): je Helizitätskanal (k_s/ω)·√(ε/μ)/2 ∫|E_∞|² x̂ dΩ (achiral ein Kanal),
+mit dem freien Dipol im Außenraum wie in v0.70. Impulserhaltung: F_Körper + F_em + Π = 0; für einen Emitter im Körper ist die
+Kraft auf alles innerhalb einer umschließenden Kugel gleich −Π.
+
+**Prüfung:** `test_curved_layered`, Teil 11 (Auswerter gegen den Weg über `exterior_trace`, Impulsbilanz Dipol außen und
+in der Schale, freier linearer Dipol im chiralen Medium ohne Rückstoß, Ablehnung im chiralen Quellgebiet) und
+`test_python` sind geschrieben, aber noch nicht gelaufen. Die Grenzen der Impulsbilanz (10⁻²) sind vor dem ersten Lauf
+geschätzt; ebene Elemente erreichen 2–5·10⁻⁴.
+
+Dipolkraft im chiralen Medium seit v0.72 (nächster Abschnitt).
+
+## Dipolkraft im chiralen Medium (v0.72)
+
+**Herleitung.** Die zeitgemittelte Kraft auf die freien Quellen eines homogenen Mediums ist ½Re∫(ρE* + J×B*) dV, für
+magnetische Quellen dual ½Re∫(ρ_m H* − M×D*) dV. Für den Dipol (J = −iωpδ, ρ = −∇·(pδ), M = −iωmδ, ρ_m = −∇·(mδ)) folgt mit
+∇×E_s = iωB_s und ∇×H_s = −iωD_s, die für jedes Medium gelten:
+
+  ½Re[(p·∇)E_s* + p×(∇×E_s*)] = ½Re ∇(p·E_s*),   ebenso ½Re ∇(m·H_s*).
+
+**Der Wechselwirkungsteil ist also derselbe wie im achiralen Medium**, nur mit den tatsächlichen E_s, H_s. Dazu kommt der
+Rückstoß der eigenen Abstrahlung, −Π_frei (`free_dipole_recoil`). Je Helizität ist |E_∞|² über die Kugel bis auf ein gerades
+Muster 2s Im(x̂·(a_s*×a_s)); integriert
+
+  Π_frei = Σ_s s k_s³ √(ε/μ) Im(a_s*×a_s)/(48πω),   a_s = sηωp + iωm.
+
+Achiral ist das (ωk³/12π) Re(p×m*), der bisherige Term. Im chiralen Medium erfährt auch ein rein elektrischer, zirkular
+schwingender Dipol einen Rückstoß, weil Σ_s s k_s³ ≠ 0: Er strahlt die beiden Helizitäten ungleich ab.
+
+**Prüfung** (`test_dipole`, ohne BEM; ε = 2,25, μ = 1,3, χ = 0,25 und 0):
+
+| Prüfung | Abweichung |
+|---|---:|
+| Fluss des Minkowski-Tensors um den freien Dipol gegen −Π_frei (zirkular, allgemein, mit m; Radius 0,5 und 3) | ≤ 6·10⁻¹⁴ |
+| Fluss um Dipol 1 im Feld eines zweiten Dipols gegen ½Re[p₁·∇E₂* + m₁·∇H₂*] − Π_frei,1 | 4·10⁻¹² (Differenzen) |
+| χ = 0: Π_frei gegen (ωk³/12π) Re(p×m*) | Rundung |
+
+`emitter_force` nimmt damit chirale Quellgebiete an; der achirale Pfad ist unverändert. Testteil (11d) in
+`test_curved_layered` und die Python-Prüfung (unsichtbare Kugel im chiralen Wasser mit zirkularem Dipol: numerisches Π
+gleich `free_dipole_recoil`, F_em + Π = 0; Glaskugel: Impulsbilanz mit dem Minkowski-Tensor) sind geschrieben, aber noch
+nicht gelaufen.
+
+## Dünne Schichten erster Ordnung auf gekrümmten Elementen (v0.73)
+
+**Modell** wie die Sprungform der ebenen Elemente (`thin_layer_problem.hpp`, `Jump1`). Eine Schicht der Dicke d auf der
+Referenzfläche ändert die Sprünge der Felder:
+
+  [E_t] = a_E ∇_Γ D_n − iω b_H n×H_t,   [H_t] = a_H ∇_Γ B_n + iω b_E n×E_t,   [D_n] = −b_E div_Γ E_t,   [B_n] = −b_H div_Γ H_t,
+
+mit a_E = Σ d(1/ε_c − 1/ε_X), b_E = Σ d(ε_c − ε_X) (ebenso für μ) und dem verdrängten Medium X: innen der Anteil f
+(`inner_fraction`), außen 1 − f. Die Innenspur ist J h minus Sprung. Galerkin: J_eff = J_G + L_G. Damit wirkt die Schicht
+überall, wo J_G vorkommt (Lösung, Felder im Kern, Dipole, Kräfte); der Vorkonditionierer bleibt 2(1 + J_G)^{-1}.
+
+**Flächenableitungen.** Lineare Dichten haben im Element einen echten Flächengradienten. ∇_Γ und div_Γ einer Basisfunktion
+mit konstantem Koeffizienten folgen exakt aus der quadratischen Geometrie: Metrik g^{ij}, Ableitungen der Normalen,
+div_Γ(Pa ψ) = a·∇_Γψ − (n·a) ψ div_Γ n. Nur diese gebrochene Ableitung zu nehmen reicht aber nicht. Konsistent ist erst die
+partielle Integration im Element mit dem Kantenmittel der Nachbarspuren:
+
+  ∫_τ ψ_a ∇_Γ f = gebrochen + ½∮_∂τ ψ_a (f_Nachbar − f_eigen) ν,   ebenso div_Γ mit v·ν.
+
+Das koppelt jedes Element an seine drei Kantennachbarn (`CurvedCoupling`, im Transmissionsoperator zu J_G addiert).
+
+**Prüfung** (Goldkern Radius 1, Glasschicht in Vakuum, ωa = 0,5; Wirkung σ(d) − σ(0) gegen Aden-Kerker; Prüfprogramme):
+
+| | ohne Kantenterme | mit Kantentermen |
+|---|---:|---:|
+| Steigung der Wirkung bei d = 0,002, 320 / 720 / 1 280 Elemente (Mie 8,873) | 8,440 / 8,687 / 8,767 | 8,919 / 8,907 / 8,905 |
+| Wirkung bei d = 0,01, f = 1 (Schicht verdrängt Gold), 1 280 Elemente | +95 % | −0,36 % |
+
+Ohne Kantenterme konvergiert die Wirkung nur mit O(h²). Wenn die Schicht Metall verdrängt, versagt sie ganz: Dort muss der
+Schichtterm (Kontrast ≈ 13) den großen Effekt der um d verschobenen Goldfläche fast vollständig aufheben. Mit
+Kantentermen ist die Diskretisierung vernachlässigbar; der Rest bei d = 0,002 (+0,36 %) ist der Modellfehler.
+
+Modellfehler erster Ordnung (1 280 Elemente):
+
+| Fall | d = 0,05 | d = 0,02 | d = 0,01 |
+|---|---:|---:|---:|
+| Gold, f = 0 | +10,5 % | +3,8 % | +1,8 % |
+| Gold, f = 0,5 | +7,4 % | +2,6 % | +1,3 % |
+| Gold, f = 1 | −1,4 % | −1,0 % | −0,36 % |
+| ebene Elemente `Jump1`, Gold, f = 0 / f = 1 (5 120 Dreiecke) | +10,4 / −1,1 % | +3,8 / −0,36 % | +1,9 / −0,19 % |
+| Kern ε = 4, ω = 1, f = 0 / 0,5 / 1 (d = 0,04, 0,02, 0,01) | +1,2 / +0,64 / +0,22 % | +0,59 / +0,33 / +0,11 % | +0,32 / +0,19 / +0,08 % |
+
+Der Fehler fällt bei jedem f linear mit d und stimmt mit der unabhängigen ebenen Umsetzung überein. Am kleinsten ist er
+hier, wenn die Referenzfläche außen liegt (f = 1). Zum Vergleich der exakte Schichtlöser (v0.62/v0.63): Goldkern mit
+Glasschale gegen Aden-Kerker 2·10⁻⁶ bis 2,5·10⁻⁵, aber mit zwei Flächen und teurer Nahquadratur über die Schicht. Die
+Näherung kostet so viel wie der Körper ohne Schicht.
+
+API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)`, `add_thin_coated_body`,
+`curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
+nicht gelaufen.
+
+**Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75).
+
+## Chirale dünne Schichten (v0.75)
+
+Die Sprungbedingungen erster Ordnung gelten für Pasteur-Medien genauso: Stetig über die Schicht sind E_t, H_t, D_n und B_n,
+und der Sprung ist d mal die Differenz ihrer Normalableitungen in der Schicht und im verdrängten Medium. Mit den chiralen
+Materialbeziehungen E_n = (μD_n − iχB_n)/Δ, H_n = (εB_n + iχD_n)/Δ (Δ = εμ − χ²), B_t = μH_t − iχE_t, D_t = εE_t + iχH_t:
+
+  [E_t] = ∇_Γ(A_ED D_n + A_EB B_n) − iω n×(Bt_H H_t + Bt_E E_t),
+  [H_t] = ∇_Γ(A_HD D_n + A_HB B_n) + iω n×(Dt_E E_t + Dt_H H_t),
+  [D_n] = −div_Γ(Dt_E E_t + Dt_H H_t),   [B_n] = −div_Γ(Bt_H H_t + Bt_E E_t),
+
+mit den d-gewichteten Differenzen der Koeffizienten (z. B. A_ED = Σ d(μ_c/Δ_c − μ_X/Δ_X), Bt_E = −iΣ d(χ_c − χ_X)). Die
+Innenseite folgt aus den Beziehungen des Kernmediums. Für χ = 0 ist das v0.73; die achirale Steigung (8,91894 bei
+d = 0,002, 320 Elemente) ist nach dem Umbau bitgleich. Kern, Schichten und Außenraum dürfen chiral sein; die Kantenterme
+bleiben wie in v0.73.
+
+**Prüfung** (Prüfprogramme; Goldkern mit chiraler Glasschicht ε = 2,25, χ = 0,1 in Vakuum, ωa = 0,5, 720 Elemente;
+CD = σ₊ − σ₋ gegen `tools/mie_chiral_layered.py`):
+
+| f | d = 0,02 | d = 0,01 | d = 0,005 | d = 0,002 |
+|---:|---:|---:|---:|---:|
+| 0 | −9,4 % | −4,8 % | −2,4 % | −0,88 % |
+| 1 | +2,8 % | +1,4 % | +0,73 % | +0,35 % |
+
+Der Fehler fällt linear mit d; bei d = 0,002 ist CD/d = 0,1001 (f = 0) bzw. 0,1014 (f = 1) gegen 0,1010 nach Mie. In
+chiralem Wasser (χ = 0,05) als Außenraum hat eine achirale Glasschicht von 0,01 eine Wirkung mit +1,8 % Fehler, wie in
+Vakuum; eine Schicht aus dem Außenmedium selbst wirkt nicht (2·10⁻¹⁵). Testteil `test_curved_layered` (13) und
+Python-Prüfung geschrieben, noch nicht gelaufen.

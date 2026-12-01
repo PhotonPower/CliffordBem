@@ -1,4 +1,5 @@
 #include "cbem/hmatrix/curved_hmatrix.hpp"
+#include "cbem/kernel/dirac_kernel.hpp"
 #include "cbem/linalg/axpy8.hpp"
 
 #include <algorithm>
@@ -48,6 +49,75 @@ void lr_apply(const std::vector<std::size_t>& R, const std::vector<std::size_t>&
     }
 }
 
+// ACA auf Quadraturpunkten (v0.64) fuer einen zulaessigen Block mit den Indizes R (Zeilen) und C (Spalten), je drei
+// zusammenhaengende Indizes 3 t + a eines Elements. block_far summiert
+//   K_c^{ab}(s, t) = sum_p sum_q (w psi_a)(x_p) (w psi_b)(y_q) A_c(G(x_p - y_q), n(y_q)),
+// mit den vier Kernwerten G = (s, v z_x, v z_y, v z_z) und den sieben Komponenten A_c, linear in G mit Koeffizienten aus
+// n(y_q). Die ACA approximiert G auf den Punkten (Zeilen: Punkte x, Spalten: (Kernwert m, Punkt y)) wie die gemeinsame ACA
+// der ebenen Elemente: G_m(x, y) ~ sum_k u_k(x) w_km(y). Daraus
+//   U(3 s + a, k)          = sum_p (w psi_a)(x_p) u_k(x_p),
+//   V(c n + 3 t + b, k)    = sum_q (w psi_b)(y_q) A_c(w_k.(y_q), n(y_q)),
+// also dieselbe Darstellung wie die ACA auf Elementpaaren (U: m x r, V: 7 n x r); die Nachkompression folgt im Aufrufer.
+LowRank point_aca_block(const CurvedKernelEntries& E, const std::vector<std::size_t>& R, const std::vector<std::size_t>& C,
+                        const HMatrixParams& prm) {
+    const CurvedQuadrature& Q = E.far_quadrature();
+    const std::size_t nq = static_cast<std::size_t>(Q.q), me = R.size() / 3, ne = C.size() / 3;
+    const std::size_t mp = me * nq, np = ne * nq;                        // Punkte in Zeilen und Spalten
+    const cplx k = E.wavenumber();
+    std::vector<Vec3> xs(mp), ys(np), ny(np);
+    for (std::size_t e = 0; e < me; ++e) for (std::size_t p = 0; p < nq; ++p) xs[e * nq + p] = Q.points(R[3 * e] / 3)[p];
+    for (std::size_t e = 0; e < ne; ++e)
+        for (std::size_t q = 0; q < nq; ++q) { ys[e * nq + q] = Q.points(C[3 * e] / 3)[q]; ny[e * nq + q] = Q.normals(C[3 * e] / 3)[q]; }
+    auto kernel4 = [&](const Vec3& x, const Vec3& y, cplx* g) {
+        const Vec3 z = x - y; const KernelValue kv = dirac_kernel_fast(z, k);
+        g[0] = kv.s; g[1] = kv.vcoef * z.x; g[2] = kv.vcoef * z.y; g[3] = kv.vcoef * z.z;
+    };
+    // Spaltenzwischenspeicher je Punkt y (vier Kernwerte ueber alle Zeilenpunkte); Zeilen lesen dort, wo vorhanden
+    std::vector<std::vector<cplx>> colc(np);
+    RowFn row = [&](std::size_t i, cplx* out) {
+        cplx g[4];
+        for (std::size_t q = 0; q < np; ++q) {
+            const std::vector<cplx>& cc = colc[q];
+            if (!cc.empty()) { for (int c = 0; c < 4; ++c) out[c * np + q] = cc[c * mp + i]; continue; }
+            kernel4(xs[i], ys[q], g);
+            for (int c = 0; c < 4; ++c) out[c * np + q] = g[c];
+        }
+    };
+    ColFn col = [&](std::size_t J, cplx* out) {
+        const std::size_t c = J / np, q = J % np;
+        std::vector<cplx>& cc = colc[q];
+        if (cc.empty()) {
+            cc.assign(4 * mp, cplx(0)); cplx g[4];
+            for (std::size_t i = 0; i < mp; ++i) { kernel4(xs[i], ys[q], g); for (int m = 0; m < 4; ++m) cc[m * mp + i] = g[m]; }
+        }
+        std::copy(cc.begin() + c * mp, cc.begin() + (c + 1) * mp, out);
+    };
+    const LowRank F = aca_select(prm.aca_plus, row, col, mp, 4 * np, prm.eps);
+    const std::size_t r = F.rank(), m = R.size(), n = C.size();
+    LowRank B; B.U = Matrix(m, r); B.V = Matrix(C7 * n, r);
+    for (std::size_t kk = 0; kk < r; ++kk) {
+        const cplx* u = F.U.col(kk); cplx* U = B.U.col(kk);
+        for (std::size_t e = 0; e < me; ++e) {
+            const std::array<real, 3>* gx = E.far_psi_weights(R[3 * e] / 3);
+            for (int a = 0; a < 3; ++a) { cplx s = 0; for (std::size_t p = 0; p < nq; ++p) s += gx[p][a] * u[e * nq + p]; U[3 * e + a] = s; }
+        }
+        const cplx* w = F.V.col(kk); cplx* V = B.V.col(kk);
+        for (std::size_t e = 0; e < ne; ++e) {
+            const std::array<real, 3>* gy = E.far_psi_weights(C[3 * e] / 3);
+            cplx acc[3][C7] = {};
+            for (std::size_t q = 0; q < nq; ++q) {
+                const std::size_t j = e * nq + q; const Vec3& nn = ny[j];
+                const cplx w0 = w[j], w1 = w[np + j], w2 = w[2 * np + j], w3 = w[3 * np + j];
+                const cplx A[C7] = {w1 * nn.x + w2 * nn.y + w3 * nn.z, w0 * nn.x, w0 * nn.y, w0 * nn.z,
+                                    w1 * nn.y - w2 * nn.x, w1 * nn.z - w3 * nn.x, w2 * nn.z - w3 * nn.y};
+                for (int b = 0; b < 3; ++b) { const real g = gy[q][b]; for (int c = 0; c < C7; ++c) acc[b][c] += g * A[c]; }
+            }
+            for (int b = 0; b < 3; ++b) for (int c = 0; c < C7; ++c) V[c * n + 3 * e + b] = acc[b][c];
+        }
+    }
+    return B;
+}
+
 std::vector<std::complex<float>> to_float(const cplx* p, std::size_t n) {
     std::vector<std::complex<float>> f(n);
     for (std::size_t i = 0; i < n; ++i) f[i] = std::complex<float>(static_cast<float>(p[i].real()), static_cast<float>(p[i].imag()));
@@ -88,6 +158,7 @@ CurvedHMatrix::CurvedHMatrix(const CurvedKernelEntries& E, HMatrixParams prm)
         B.R = idx(adm[b].first); B.C = idx(adm[b].second);
         const std::size_t m = B.R.size(), n = B.C.size();
         const bool ex = prm_.exact_in_lowrank;
+        if (prm_.point_aca && !ex) { B.f = point_aca_block(E, B.R, B.C, prm_); recompress(B.f, prm_.eps); continue; }
         auto blk = [&](std::size_t ti, std::size_t tj) { return ex ? E.block(ti, tj) : E.block_far(ti, tj); };
         // Elementpaare, die schon im Zwischenspeicher der anderen Richtung stehen, werden von dort kopiert statt neu berechnet
         std::vector<std::vector<cplx>> rowc(m / 3), colc(n / 3);
