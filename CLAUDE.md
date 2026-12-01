@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.79** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.80** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -178,8 +178,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Geschichtete Körper gekrümmt seit v0.62 (lineare Elemente bringen an glatten Körpern nichts); Aufbau dünner Schichten
    v0.63 (d = 0,01: 80–160 s statt 290–430 s; äußeres Kriterium 3, polare Korrektur). Offen: das Band der Breite d um die
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
-   Zweitor auf gekrümmten Elementen seit v0.76 (offen: Vorkonditionierer, der die Kopplung über die Schichten kennt – jede
-   Teilschicht kostet Iterationen; Dipole in einer Schicht des Zweitors – abgelehnt, weil B_G am Dipol spitze Spuren nicht
+   Zweitor auf gekrümmten Elementen seit v0.76 (Vorkonditionierer mit innerem GMRES und tanh als Chebyshev-Polynom seit v0.80:
+   dicke Schichten 30–40 % billiger; offen: tanh selbst kostet bei dicken Schichten so viel wie E₁ + E₂ (Resolventen); Dipole in einer Schicht des Zweitors – abgelehnt, weil B_G am Dipol spitze Spuren nicht
    wiedergibt; dafür die exakte Formulierung; Felder in Kern und Schicht seit v0.77, Dipole außen und im Kern seit v0.78, Kräfte seit v0.79). Dünne Schichten erster Ordnung
    seit v0.73, chiral seit v0.75; Felder in Schichten auch für ebene Elemente seit v0.74.
 4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).

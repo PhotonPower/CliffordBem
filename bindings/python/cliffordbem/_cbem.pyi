@@ -720,6 +720,14 @@ class TwoPortOptions:
     def poles(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
         ...
     @property
+    def precond_steps(self) -> int:
+        """
+        nur gekruemmtes Zweitor: innere Schritte des Vorkonditionierers (-1 automatisch)
+        """
+    @precond_steps.setter
+    def precond_steps(self, arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
+        ...
+    @property
     def split(self) -> float:
         """
         Unterteilung dicker Schichten (0: aus)
@@ -2194,6 +2202,11 @@ class CurvedTwoPortProblem:
     @property
     def mean_inner_iterations(self) -> float:
         ...
+    @property
+    def precond_steps(self) -> int:
+        """
+        innere Schritte des Vorkonditionierers (0: nur lokal; v0.80)
+        """
     @property
     def regions(self) -> int:
         ...

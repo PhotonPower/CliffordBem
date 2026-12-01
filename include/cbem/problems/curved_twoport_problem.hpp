@@ -23,10 +23,11 @@
 // nicht exakt, und tanh(d B_G / 2) bleibt die konsistente Funktion eines einzigen Operators. Einige Pole mit duennbesetzten
 // Resolventen (B_G^2 + sigma_m)^{-1} (GMRES, Jacobi je Element), Rest linear in s.
 //
-// B_G: Galerkin-Projektion von B = n (iK - D^(nu)) auf der unteren Flaeche der Schicht, ausgewertet auf der Parallelflaeche
-// in der Schichtmitte nu = d/2: D^(nu) = sum t^j(nu) d_j mit der dualen Basis der Tangenten X_i + nu n_i, also
-// (1 + nu S)^{-1} D, exakt in nu aus der quadratischen Geometrie (die Entwicklung D - nu D_S der ebenen Elemente liess bei
-// d = 0,2 einen Fehler von 0,16 % statt 0,06 %). Kantenterme der zentralen Flussform (Kantenmittel der Nachbarspuren, wie
+// B_G: Galerkin-Projektion von B = n (iK - D^(nu)) auf der unteren Flaeche der Schicht, gemittelt ueber die Schicht 0 <= nu <= d
+// (3 Gauss-Punkte; erster Magnus-Term, seit v0.80; v0.76 nahm die Mitte nu = d/2): D^(nu) = sum t^j(nu) d_j mit der dualen Basis der
+// Tangenten X_i + nu n_i, also (1 + nu S)^{-1} D, exakt in nu aus der quadratischen Geometrie (die Entwicklung D - nu D_S der ebenen
+// Elemente liess bei d = 0,2 einen Fehler von 0,16 % statt 0,06 %; das Mittel statt der Mitte halbiert den Fehler der ungeteilten
+// Schicht: d = 0,2 +0,17 % statt +0,29 %, d = 0,3 +0,49 % statt +0,91 %). Kantenterme der zentralen Flussform (Kantenmittel der Nachbarspuren, wie
 // curved_thin_layer_blocks v0.73):  int psi_a n D z = gebrochen + 1/2 sum_Kanten oint psi_a n W nu_K (z_Nachbar - z_eigen) ds,
 // W = (1 + nu S)^{-1}. Genauigkeit: stark (Koeffizienten) O(h), in der Galerkin-Form <G, B_G F> O(h^4) (test_curved_twoport).
 // Fuer d -> 0 ist g B -> d/2 B: die Duennschicht-Naeherung erster Ordnung in Trapezform. Chirale Schichten, Kerne und
@@ -34,11 +35,16 @@
 // Hauptkruemmung der Kernflaeche), Zwischenflaechen durch lineare Interpolation aller Knoten; der verbleibende Fehler der
 // Mittelpunktsregel waechst mit d^3 je Teilschicht (Glas d = 0,2 ungeteilt +0,29 %, zwei Teilschichten +0,06 %).
 //
-// Vorkonditionierung: lokaler Teil je Element (E = 0, g = 0) exakt invertiert, durch Einsetzen entlang der Schichtkette
-// (X_l = (T J_G)^{-1} (r_l + X_{l-1})) und eine 24 x 24-Inverse fuer Zeile I. Iterationen (Goldkern, 320 Elemente, Toleranz
-// 1e-10): homogen 46, d = 0,05 61, d = 0,2 134 (Toleranz 1e-6: 82); jede Teilschicht kostet Iterationen (d = 0,2 mit 1 / 2 / 4
-// Teilschichten: 95 / 134 / 165).
-// Ein lokaler Block von tanh(d B / 2) im Vorkonditionierer half nicht.
+// Vorkonditionierung (v0.80): lokaler Teil je Element (E = 0, g = 0) exakt invertiert, durch Einsetzen entlang der Schichtkette
+// (X_l = (T J_G)^{-1} (r_l + X_{l-1})) und eine 24 x 24-Inverse fuer Zeile I; darum (TwoPortOptions::precond_steps, automatisch bei
+// d rho(B_G) / 2 > 0,5) einige innere GMRES-Schritte auf dem System ohne E_1, E_2, in dem tanh(d B / 2) als Chebyshev-Polynom in
+// B_G auf [-rho, rho] steht (Fehler < 1e-2, keine Resolventen), aussen flexibles GMRES. Die Mehriterationen des Zweitors kommen
+// ganz aus der tanh-Kopplung, die der lokale Teil nicht kennt: mit der exakten Inversen des Systems ohne E fallen sie bei d = 0,2
+// von 82 auf 26 (Toleranz 1e-6, 320 Elemente). Gemessen (Operationen gezaehlt, Kosten je Operation gemessen; 720 Elemente):
+// d = 0,2 96 -> 40 Iterationen, Kosten -34 % (Toleranz 1e-10: -38 %); d = 0,05 -8 %. Die Taylor-Form d/2 B - d^3/24 B^3 statt
+// des Polynoms versagt, sobald d rho / 2 > 1,4 (720 Elemente, d = 0,2: 187 statt 96 Iterationen); ein lokaler tanh-Block je
+// Element half nicht; Block-Jacobi der Resolventen spart kaum Schritte (12,2 -> 11,5).
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -68,8 +74,13 @@ struct CurvedDiracOperator {
     std::vector<cplx> diag2;                                        // Skalaranteil von (B^2)_tt, gemittelt (Jacobi)
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;    // y = B x (24 N)
 };
+// Zahl der Anwendungen aller CurvedDiracOperator (Kostenzaehler fuer Messungen; rechnerunabhaengig)
+std::atomic<long>& curved_dirac_apply_count();
 // iK: zentraler Multivektor i (k+ P+ + k- P-); nu: Abstand der Auswertung von der Flaeche (Kruemmungsterm), S: psi-Matrizen
 CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const Multivector& iK, real nu);
+// gemittelt ueber [nu_lo, nu_hi] (3 Gauss-Punkte): das Mittel des Erzeugers ueber die Schicht (erster Magnus-Term)
+CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const Multivector& iK, real nu_lo,
+                                          real nu_hi);
 
 class CurvedTwoPortProblem {
 public:
@@ -145,6 +156,7 @@ public:
     Vec3 radiated_momentum(const std::vector<cplx>& h, const Vec3& r0, const CVec3& p, const CVec3& md = CVec3{}, int ntheta = 32) const;
     void apply(const std::vector<cplx>& x, std::vector<cplx>& y) const;
     void precondition(const std::vector<cplx>& x, std::vector<cplx>& y) const;
+    void apply_local(const std::vector<cplx>& x, std::vector<cplx>& y) const;   // wie apply mit E_1 = E_2 = 0 (Untersuchung)
     std::size_t size() const { return size_; }
     std::size_t bodies() const { return B_.size(); }
     std::size_t layers(std::size_t b = 0) const { return B_[b]->L; }            // nach der Unterteilung
@@ -152,12 +164,14 @@ public:
     int poles(std::size_t l = 0, std::size_t b = 0) const { return B_[b]->lay[l].M; }
     real spectral_radius(std::size_t l = 0, std::size_t b = 0) const { return std::sqrt(B_[b]->lay[l].smax); }   // von B_G (Schaetzung)
     double mean_inner_iterations() const { return inner_calls_ ? double(inner_its_) / inner_calls_ : 0.0; }
+    int precond_steps() const { return precond_steps_; }              // innere Schritte des Vorkonditionierers (0: nur lokal)
     double hmatrix_bytes() const;
 private:
     struct Layer {
         Medium m; real d = 0; real smax = 0;
         int M = 0; std::vector<real> sigma; real tail0 = 0, tail1 = 0;
         CurvedDiracOperator B;                       // auf der unteren Flaeche Gamma_{l-1}
+        std::vector<real> cheb; real rho_c = 1;      // Chebyshev-Naeherung von tanh(d B / 2) auf [-rho_c, rho_c] (Vorkonditionierer)
         std::vector<std::vector<cplx>> TJtop;        // T_{l->l-1} J_G(Gamma_l: m_{l+1} -> m_l), 24 x 24 je Element
         std::vector<std::vector<cplx>> invTJ;        // Inverse (Vorkonditionierer)
     };
@@ -190,7 +204,10 @@ private:
     void build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np);
     void setup_body(Body& Bd);
     void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const;
-    void resolvent(const CurvedDiracOperator& B, const std::vector<cplx>& b, real sigma, std::vector<cplx>& x) const;
+    void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw, real tol) const;
+    void apply_impl(const std::vector<cplx>& x, std::vector<cplx>& y, bool withE, bool approx_tanh) const;
+    void apply_tanh_cheb(const Layer& Ly, const std::vector<cplx>& z, std::vector<cplx>& y) const;
+    void resolvent(const CurvedDiracOperator& B, const std::vector<cplx>& b, real sigma, std::vector<cplx>& x, real tol) const;
     std::vector<std::unique_ptr<Body>> B_;
     std::size_t Ntot_ = 0, size_ = 0;
     Medium outer_m_;
@@ -206,6 +223,8 @@ private:
     const BoundaryOperator* E1_ = nullptr;
     const BoundaryOperator* E2_ = nullptr;
     mutable long inner_its_ = 0, inner_calls_ = 0;
+    mutable real cur_inner_tol_ = 1e-10;                // Toleranz der Resolventen in der laufenden Loesung
+    int precond_steps_ = 0;
 };
 
 }  // namespace cbem

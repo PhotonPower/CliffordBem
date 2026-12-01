@@ -1656,3 +1656,49 @@ auf – im chiralen Fall verfehlen beide Formulierungen die Bilanz gleich. Dass 
 passt zu v0.78: Seine Außenspur hat nahe am Dipol mehr feinskalige Anteile, deren Nahfeld die Quadratur der Fläche nicht
 auflöst. Mit 80 Elementen (Python-Test, Kugel R = 1,6 um eine Schale bis 1,2): Dipol bei 2,5 3,9·10⁻⁴ (exakt 1,8·10⁻⁴), bei
 1,9 8·10⁻³ (exakt 5·10⁻⁴; mit 32 statt 64 Winkelpunkten auf der Kugel R = 1,55 beide 8 %).
+
+## Vorkonditionierer des Zweitors (v0.80)
+
+Das Zweitor braucht mehr Iterationen als der homogene Körper, mit der Dicke wachsend (Goldkern, Glasschale, 320 Elemente,
+Toleranz 10⁻⁶: d = 0,05 35, d = 0,2 82; homogen 46 bei 10⁻¹⁰), und jede Iteration enthält tanh(dB_G/2) mit seinen Resolventen.
+Messungen auf dem Mac sind hier Operationszählungen (B-Anwendungen, Anwendungen von E₁ + E₂) mit einmal gemessenen Kosten je
+Operation, keine Gesamtlaufzeiten.
+
+**Wo die Iterationen herkommen.** Ersetzt man den lokalen Vorkonditionierer (E = 0, g = 0 je Element) durch die exakte Inverse
+des Systems ohne E₁, E₂ (innere GMRES-Lösung, außen flexibles GMRES), fallen die Iterationen bei d = 0,2 von 82 auf 26, bei
+d = 0,05 von 35 auf 27 – unter den homogenen Wert. Die Mehriterationen kommen also ganz aus der tanh-Kopplung, die der lokale
+Teil nicht kennt (für hochfrequente Anteile ist tanh ≈ ±1, der lokale Teil setzt u_oben = u_unten). Schon wenige innere Schritte
+genügen: 2 / 5 / 10 / 20 Schritte ergeben 60 / 36 / 27 / 26 Iterationen (d = 0,2).
+
+**Kosten von tanh.** Im System ohne E kostet ein Schritt eine tanh-Anwendung, und die ist teuer: Bei d = 0,2 machen die
+Resolventen 60 % einer Operatoranwendung aus (720 Elemente), bei d = 0,05 23 %. Ihre 10–12 GMRES-Schritte sind durch das breite
+Spektrum von B_G² + σ begrenzt: Block-Jacobi mit dem exakten 24 × 24-Diagonalblock spart kaum (12,2 → 11,5). Gemessene Wege
+für ein billiges tanh im Vorkonditionierer:
+
+| Variante (5 innere Schritte), Kosten relativ zu ohne | 320 El., d = 0,2 | 720 El., d = 0,05 | 720 El., d = 0,2 |
+|---|---:|---:|---:|
+| tanh über Resolventen auf 10⁻² | −14 % | ±0 | ±0 |
+| Taylor (d/2)B − (d³/24)B³ | −51 % | −33 % | +240 % (187 statt 96 It.) |
+| **Chebyshev-Polynom in B_G auf [−ρ, ρ], Fehler < 10⁻²** | **−26 %** | **−8 %** | **−34 %** |
+
+Die Taylor-Form wächst für d·ρ(B_G)/2 > 1,4 falsch (720 Elemente, Teilschicht 0,1: ρ ≈ 44) und koppelt die hohen Anteile
+schlechter als gar nicht. Das Chebyshev-Polynom ist auf dem Spektralintervall beschränkt wie tanh; sein Grad (ungerade, aus
+der Interpolation in den Chebyshev-Punkten) passt sich an d·ρ an, ρ mit 10 % Reserve über der Potenziteration. Voreinstellung:
+5 innere Schritte, sobald d·ρ/2 > 0,5 in einer Teilschicht (`TwoPortOptions.precond_steps`, 0 schaltet ab).
+
+| Fall (Toleranz 10⁻⁶ / 10⁻¹⁰) | Iterationen ohne → mit | Kosten |
+|---|---|---:|
+| 320 Elemente, d = 0,2 | 82 → 36 / 134 → 58 | −26 % / −29 % |
+| 720 Elemente, d = 0,2 | 96 → 40 / 160 → 65 | −34 % / −38 % |
+| 720 Elemente, d = 0,05 | 40 → 27 / 70 → 47 | −8 % / −10 % |
+
+Die Lösung ändert sich nicht (σ gleich auf 1,5·10⁻⁸ bei Toleranz 10⁻⁸). Die Resolventen werden jetzt etwa zwei Stellen genauer
+als die Lösung gerechnet (höchstens `inner_tol`): innere Toleranz 10⁻⁶ statt 10⁻¹⁰ ändert σ um 2·10⁻⁸ bei 38 % weniger inneren
+Schritten. Ein statt zwei Pole ändert σ um 4·10⁻⁸; die Polzahl bleibt wie bisher.
+
+**Gemittelter Erzeuger.** B_G wird über die Schicht gemittelt (D^{(ν)} an drei Gauß-Punkten in 0 ≤ ν ≤ d, erster Magnus-Term)
+statt in der Mitte ausgewertet. Ungeteilte Schicht: d = 0,2 +0,17 % statt +0,29 %, d = 0,3 +0,49 % statt +0,91 %; mit der
+Voreinstellung der Unterteilung d = 0,2 +0,029 % statt +0,060 %, Felder der Glasschale (720) im Kern 0,04 %, in der Schale
+0,82 %, außen 0,06 % statt 0,12 / 0,97 / 0,11 %. Schlechter: d = 0,3 mit drei Teilschichten −0,057 % statt −0,009 % (vorher
+offenbar Fehlerauslöschung) und die Energiebilanz des Dipols im verlustfreien Kern, nicht strahlend/gesamt 2,7·10⁻⁴ statt
+4,8·10⁻⁵ (Reziprozität Kern–außen 2,3·10⁻⁴ statt 5,7·10⁻⁵; unabhängig vom Vorkonditionierer geprüft).

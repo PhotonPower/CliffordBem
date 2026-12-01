@@ -597,6 +597,7 @@ d_nu F = B F (Kantenterme der zentralen Flussform). Keine Nahquadratur zwischen 
         .def("input_layers", &CurvedTwoPortProblem::input_layers, "b"_a = 0)
         .def("poles", &CurvedTwoPortProblem::poles, "l"_a = 0, "b"_a = 0)
         .def("spectral_radius", &CurvedTwoPortProblem::spectral_radius, "l"_a = 0, "b"_a = 0, "Spektralradius von B_G (Schaetzung)")
+        .def_property_readonly("precond_steps", &CurvedTwoPortProblem::precond_steps, "innere Schritte des Vorkonditionierers (0: nur lokal; v0.80)")
         .def_property_readonly("mean_inner_iterations", &CurvedTwoPortProblem::mean_inner_iterations)
         .def_property_readonly("hmatrix_bytes", &CurvedTwoPortProblem::hmatrix_bytes);
 }

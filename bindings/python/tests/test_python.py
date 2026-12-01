@@ -792,6 +792,7 @@ def test_curved_twoport():
     assert abs(r.sigma_ext / bare - 1) < 3e-4, r.sigma_ext / bare - 1      # 80 Elemente, Parallelflaeche: 1,05e-4
     assert P.unknowns == len(P) == 48 * 80 and P.layers() == 1 and P.input_layers() == 1 and P.bodies == 1
     assert P.spectral_radius() > 0 and P.poles() >= 0 and P.hmatrix_bytes > 0
+    assert P.precond_steps == 0 and cb.TwoPortOptions().precond_steps == -1          # d = 0,001: nur lokal (v0.80)
     # Glasschale bis 1,2 (2 x 80 Elemente, konzentrische Kugeln): Aden-Kerker Q_ext = 0,95996079 (wie test_curved_layered)
     body = cb.CurvedTwoPortBody([q2, cb.quadratic_icosphere(2, 1.2)], gold, [cb.Coating(0.2, glass)])
     assert len(body.layers) == 1 and len(body.surfaces) == 2

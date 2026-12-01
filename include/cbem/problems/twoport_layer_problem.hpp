@@ -41,6 +41,10 @@ struct TwoPortOptions {
     // Parallelflaechen). Der Kruemmungsfehler einer Schicht waechst mit (d/a)^2; die Unterteilung kostet nur lokale
     // Unbekannte, keine weiteren H-Matrizen. 0: keine Unterteilung.
     real split = 0.1;
+    // nur CurvedTwoPortProblem (v0.80): innere GMRES-Schritte des Vorkonditionierers auf dem System ohne E_1, E_2 mit tanh(d B / 2)
+    // in Taylor-Form (d/2) B - (d^3/24) B^3 (keine Resolventen); -1: automatisch (5, wenn tanh merklich wirkt: d rho(B_G) / 2 > 1
+    // in einer Teilschicht, sonst 0 = nur der lokale Vorkonditionierer)
+    int precond_steps = -1;
 };
 
 // Ein Koerper fuer das Zweitor: Flaechen Gamma_0 (Kern) ... Gamma_L (aussen) gleicher Topologie, Kernmedium, Schichten von

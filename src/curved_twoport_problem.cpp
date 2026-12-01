@@ -1,5 +1,6 @@
 #include "cbem/problems/curved_twoport_problem.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <stdexcept>
@@ -108,6 +109,15 @@ real max_curvature(const QuadraticMesh& m) {
 }  // namespace
 
 CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const Multivector& iK, real nuoff) {
+    return curved_dirac_operator(m, S, iK, nuoff, nuoff);
+}
+
+CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vector<std::array<real, 9>>& S, const Multivector& iK, real nu_lo,
+                                          real nu_hi) {
+    // Mittel von D^(nu) ueber [nu_lo, nu_hi] (Gauss-Legendre, 3 Punkte); nu_lo = nu_hi: Auswertung bei nu_lo
+    std::vector<real> nus, nws;
+    if (nu_hi > nu_lo) { gauss_legendre01(3, nus, nws); for (auto& v : nus) v = nu_lo + (nu_hi - nu_lo) * v; }
+    else { nus = {nu_lo}; nws = {1.0}; }
     const std::size_t N = m.size();
     if (S.size() != N) throw std::invalid_argument("curved_dirac_operator: je Element eine psi-Matrix");
     CurvedDiracOperator D; D.N = N;
@@ -146,9 +156,11 @@ CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vec
                 for (int k = 0; k < 3; ++k) { psi[a] += S[t][a * 3 + k] * lam[k]; pu[a] += S[t][a * 3 + k] * dlu[k]; pv[a] += S[t][a * 3 + k] * dlv[k]; }
             }
             const Multivector Nn = Multivector::vector(g.n), NiK = Nn * iK;
-            const Par pp = parallel(g, nuoff);
             Multivector Db[3];
-            for (int b = 0; b < 3; ++b) Db[b] = Nn * Multivector::vector(grad_par(pp, pu[b], pv[b])) * cplx(-1.0);
+            for (std::size_t q = 0; q < nus.size(); ++q) {
+                const Par pp = parallel(g, nus[q]);
+                for (int b = 0; b < 3; ++b) Db[b] = Db[b] + Nn * Multivector::vector(grad_par(pp, pu[b], pv[b])) * cplx(-nws[q]);
+            }
             for (int a = 0; a < 3; ++a) for (int b = 0; b < 3; ++b)
                 Mt[3 * a + b] = Mt[3 * a + b] + NiK * cplx(w * psi[a] * psi[b]) + Db[b] * cplx(w * psi[a]);
         }
@@ -166,7 +178,8 @@ CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vec
                 const Vec3 dX = g.Xu * dl[1] + g.Xv * dl[2];
                 const real len = norm(dX);
                 const Vec3 nuk = cross(dX, g.n) / len;                       // Konormale nach aussen
-                const Vec3 Wnuk = grad_par(parallel(g, nuoff), dot(g.Xu, nuk), dot(g.Xv, nuk));   // (1 + nu S)^{-1} nu_K
+                Vec3 Wnuk(0, 0, 0);                                             // (1 + nu S)^{-1} nu_K, gemittelt
+                for (std::size_t q = 0; q < nus.size(); ++q) Wnuk = Wnuk + grad_par(parallel(g, nus[q]), dot(g.Xu, nuk), dot(g.Xv, nuk)) * nws[q];
                 const Multivector Q = Multivector::vector(g.n) * Multivector::vector(Wnuk);
                 const real w = gw[k] * len;
                 real pa[3], pb[3], pn[3];
@@ -199,7 +212,10 @@ CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vec
     return D;
 }
 
+std::atomic<long>& curved_dirac_apply_count() { static std::atomic<long> c{0}; return c; }
+
 void CurvedDiracOperator::apply(const std::vector<cplx>& x, std::vector<cplx>& y) const {
+    ++curved_dirac_apply_count();
     y.assign(24 * N, cplx(0));
     CBEM_OMP(omp parallel for schedule(static))
     for (long it = 0; it < static_cast<long>(N); ++it) {
@@ -279,7 +295,9 @@ void CurvedTwoPortProblem::setup_body(Body& Bd) {
         Ly.TJtop.resize(N);
         for (std::size_t t = 0; t < N; ++t) Ly.TJtop[t] = matmul24(expand3(transfer(Bd.psi[l + 1][t], Bd.psi[l][t])), J[t]);
         const Multivector iK = central(Ly.m.k(omega_, +1), Ly.m.k(omega_, -1)) * cplx(0, 1);
-        Ly.B = curved_dirac_operator(Bd.S[l], Bd.psi[l], iK, opt_.curvature ? 0.5 * Ly.d : 0.0);
+        // Mittel des Erzeugers ueber die Schicht (erster Magnus-Term; gegen die Mitte halbiert das den Fehler der ungeteilten Schicht:
+        // Glas d = 0,2 +0,17 % statt +0,29 %, d = 0,3 +0,49 % statt +0,91 %, 320 Elemente)
+        Ly.B = opt_.curvature ? curved_dirac_operator(Bd.S[l], Bd.psi[l], iK, 0.0, Ly.d) : curved_dirac_operator(Bd.S[l], Bd.psi[l], iK, 0.0);
         // Spektralradius von B_G^2 (Potenziteration) fuer die Zahl der Pole: sigma_M >= 10 s_max, Rest linear in s
         {
             std::vector<cplx> x(24 * N), y, z;
@@ -300,6 +318,31 @@ void CurvedTwoPortProblem::setup_body(Body& Bd) {
         for (int mm = 0; mm < Ly.M; ++mm) { const real o = 2 * mm + 1; Ly.sigma.push_back(std::pow(o * pi / Ly.d, 2)); s2 -= 1 / (o * o); s4 -= 1 / std::pow(o, 4); }
         Ly.tail0 = (4 / Ly.d) * (Ly.d * Ly.d / (pi * pi)) * s2;
         Ly.tail1 = (4 / Ly.d) * std::pow(Ly.d / pi, 4) * s4;
+        // Chebyshev-Naeherung von tanh(d B / 2) auf [-rho_c, rho_c] fuer den inneren Vorkonditionierer: ungerade Koeffizienten aus der
+        // Interpolation in den Chebyshev-Punkten, Grad so klein, dass der Fehler auf dem Intervall unter 1e-2 liegt (rho_c mit 10 %
+        // Reserve ueber der Potenziteration: ausserhalb des Intervalls waechst das Polynom schnell)
+        Ly.rho_c = 1.1 * std::sqrt(std::max(Ly.smax, 1e-30));
+        {
+            const real a = 0.5 * Ly.d * Ly.rho_c;
+            for (int deg = 1; deg <= 61; deg += 2) {
+                std::vector<real> c(deg + 1, 0.0);
+                const int nn = deg + 1;
+                for (int k = 0; k <= deg; ++k) {
+                    real sum = 0;
+                    for (int j = 0; j < nn; ++j) { const real th = pi * (j + 0.5) / nn; sum += std::tanh(a * std::cos(th)) * std::cos(k * th); }
+                    c[k] = (k == 0 ? 1.0 : 2.0) * sum / nn;
+                }
+                for (int k = 0; k <= deg; k += 2) c[k] = 0;                  // ungerade Funktion
+                real err = 0;
+                for (int j = 0; j <= 200; ++j) {
+                    const real x = -1 + 2.0 * j / 200; real v = 0;
+                    for (int k = 0; k <= deg; ++k) v += c[k] * std::cos(k * std::acos(x));
+                    err = std::max(err, std::abs(v - std::tanh(a * x)));
+                }
+                Ly.cheb = c;
+                if (err < 1e-2) break;
+            }
+        }
         // Vorkonditionierer der Zeile l (g = 0): X_l = (T J)^{-1} (r_l + X_{l-1}). Ein lokaler Block von tanh(d B / 2) je
         // Element (aus dem Diagonalblock von B_G) brachte keine Ersparnis (d = 0,2: 143 statt 134 Iterationen).
         Ly.invTJ.resize(N);
@@ -365,9 +408,18 @@ void CurvedTwoPortProblem::build(std::vector<CurvedTwoPortBody> bodies, HMatrixP
     }
     if (B_.size() == 1) E1_ = inner[0];
     else { E1bd_ = std::make_unique<BlockDiagonalOperator>(inner, begin); E1_ = E1bd_.get(); }
+    // innerer Vorkonditionierer: automatisch, wenn tanh(d B / 2) in einer Teilschicht merklich wirkt (d rho(B_G) / 2 > 0,5); dann sind
+    // die hochfrequenten Anteile, die der lokale Vorkonditionierer (g = 0) falsch koppelt, zahlreich. Bei sehr duennen Schichten
+    // kosten die inneren Schritte nur.
+    cur_inner_tol_ = opt_.inner_tol;
+    if (opt_.precond_steps >= 0) precond_steps_ = opt_.precond_steps;
+    else {
+        real q = 0; for (auto& bp : B_) for (const Layer& Ly : bp->lay) q = std::max(q, 0.5 * Ly.d * std::sqrt(Ly.smax));
+        precond_steps_ = q > 0.5 ? 5 : 0;
+    }
 }
 
-void CurvedTwoPortProblem::resolvent(const CurvedDiracOperator& B, const std::vector<cplx>& b, real sigma, std::vector<cplx>& x) const {
+void CurvedTwoPortProblem::resolvent(const CurvedDiracOperator& B, const std::vector<cplx>& b, real sigma, std::vector<cplx>& x, real tol) const {
     std::vector<cplx> tmp;
     LinOp A = [&](const std::vector<cplx>& v, std::vector<cplx>& y) {
         B.apply(v, tmp); B.apply(tmp, y);
@@ -377,23 +429,43 @@ void CurvedTwoPortProblem::resolvent(const CurvedDiracOperator& B, const std::ve
         y.resize(v.size());
         for (std::size_t i = 0; i < v.size(); ++i) y[i] = v[i] / (sigma + B.diag2[i / 24]);
     };
-    GmresResult g = gmres(A, b, x, &P, opt_.inner_tol, 60, 2000);
+    x.clear();
+    GmresResult g = gmres(A, b, x, &P, tol, 60, 2000);
     inner_its_ += g.iterations; ++inner_calls_;
 }
 
-void CurvedTwoPortProblem::apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const {
+void CurvedTwoPortProblem::apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const { apply_g(Ly, w, gw, cur_inner_tol_); }
+
+void CurvedTwoPortProblem::apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw, real tol) const {
     std::vector<cplx> t1, t2, x;
     Ly.B.apply(w, t1); Ly.B.apply(t1, t2);                              // s w = B^2 w
     gw.resize(w.size());
     for (std::size_t i = 0; i < w.size(); ++i) gw[i] = Ly.tail0 * w[i] - Ly.tail1 * t2[i];
     const real c = 4 / Ly.d;
     for (int m = 0; m < Ly.M; ++m) {
-        resolvent(Ly.B, w, Ly.sigma[m], x);
+        resolvent(Ly.B, w, Ly.sigma[m], x, tol);
         for (std::size_t i = 0; i < w.size(); ++i) gw[i] += c * x[i];
     }
 }
 
-void CurvedTwoPortProblem::apply(const std::vector<cplx>& x, std::vector<cplx>& y) const {
+void CurvedTwoPortProblem::apply(const std::vector<cplx>& x, std::vector<cplx>& y) const { apply_impl(x, y, true, false); }
+void CurvedTwoPortProblem::apply_local(const std::vector<cplx>& x, std::vector<cplx>& y) const { apply_impl(x, y, false, false); }
+
+// tanh(d B / 2) z ~ sum_k c_k T_k(B / rho) z (ungerade k), Clenshaw-Rekursion: grad B-Anwendungen
+void CurvedTwoPortProblem::apply_tanh_cheb(const Layer& Ly, const std::vector<cplx>& z, std::vector<cplx>& y) const {
+    const std::size_t n = z.size(); const int deg = static_cast<int>(Ly.cheb.size()) - 1;
+    std::vector<cplx> b1(n, cplx(0)), b2(n, cplx(0)), t;
+    const real inv = 1 / Ly.rho_c;
+    for (int k = deg; k >= 1; --k) {                                    // b_k = c_k z + 2 X b_{k+1} - b_{k+2}
+        Ly.B.apply(b1, t);
+        for (std::size_t i = 0; i < n; ++i) { const cplx bk = Ly.cheb[k] * z[i] + 2.0 * inv * t[i] - b2[i]; b2[i] = b1[i]; b1[i] = bk; }
+    }
+    Ly.B.apply(b1, t);                                                   // y = c_0 z + X b_1 - b_2
+    y.resize(n);
+    for (std::size_t i = 0; i < n; ++i) y[i] = Ly.cheb[0] * z[i] + inv * t[i] - b2[i];
+}
+
+void CurvedTwoPortProblem::apply_impl(const std::vector<cplx>& x, std::vector<cplx>& y, bool withE, bool approx_tanh) const {
     const std::size_t Nt = Ntot_;
     std::vector<cplx> XL(x.begin(), x.begin() + 24 * Nt), V(24 * Nt), E2X, E1V;
     for (const auto& bp : B_) {                                             // Kernspur v = J_c X_0
@@ -402,7 +474,7 @@ void CurvedTwoPortProblem::apply(const std::vector<cplx>& x, std::vector<cplx>& 
         curved_block_apply(Bd.Jc, X0, v);
         std::copy(v.begin(), v.end(), V.begin() + 24 * Bd.pre);
     }
-    E2_->apply(XL, E2X); E1_->apply(V, E1V);
+    if (withE) { E2_->apply(XL, E2X); E1_->apply(V, E1V); } else { E2X.assign(XL.size(), cplx(0)); E1V.assign(V.size(), cplx(0)); }
     y.assign(size_, cplx(0));
     for (const auto& bp : B_) {                                             // Zeile I
         const Body& Bd = *bp;
@@ -422,7 +494,8 @@ void CurvedTwoPortProblem::apply(const std::vector<cplx>& x, std::vector<cplx>& 
             ub = Xprev;
             for (std::size_t i = 0; i < z.size(); ++i) z[i] = ut[i] + ub[i];
             Ly.B.apply(z, Bz);
-            apply_g(Ly, Bz, gBz);
+            if (approx_tanh) apply_tanh_cheb(Ly, z, gBz);               // Vorkonditionierer: Chebyshev-Naeherung von tanh(d B / 2)
+            else apply_g(Ly, Bz, gBz);
             const std::size_t o = Bd.row(l);
             for (std::size_t i = 0; i < 24 * N; ++i) y[o + i] = ut[i] - ub[i] - gBz[i];
             Xprev = Xl;
@@ -461,11 +534,7 @@ void CurvedTwoPortProblem::precondition(const std::vector<cplx>& x, std::vector<
 LayeredResult CurvedTwoPortProblem::solve_rhs(const std::vector<cplx>& ba, const SolveOptions& o) const {
     if (ba.size() != 24 * Ntot_) throw std::invalid_argument("CurvedTwoPortProblem::solve_rhs: rechte Seite der Laenge 24 N (Aussenflaechen) erwartet");
     std::vector<cplx> b(size_, cplx(0)); std::copy(ba.begin(), ba.end(), b.begin());
-    LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { apply(x, y); };
-    LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { precondition(x, y); };
-    LayeredResult r; GmresResult g = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
-    r.iterations = g.iterations; r.residual = g.rel_residual;
-    return r;
+    return solve_full(b, o);
 }
 
 LayeredResult CurvedTwoPortProblem::solve_plane_wave(const Vec3& d0, const CVec3& p, const SolveOptions& o) const {
@@ -651,10 +720,21 @@ std::vector<cplx> CurvedTwoPortProblem::dipole_rhs(const Vec3& r0, const CVec3& 
 
 LayeredResult CurvedTwoPortProblem::solve_full(const std::vector<cplx>& b, const SolveOptions& o) const {
     if (b.size() != size_) throw std::invalid_argument("CurvedTwoPortProblem::solve_full: rechte Seite der Laenge unknowns() erwartet");
+    // Resolventen etwa zwei Stellen genauer als die Loesung (gemessen: innere 1e-6 statt 1e-10 aendert sigma um 2e-8 bei 38 % weniger
+    // inneren Schritten); nie genauer als inner_tol verlangt
+    cur_inner_tol_ = std::max(opt_.inner_tol, 1e-2 * o.tol);
     LinOp A = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { apply(x, y); };
     LinOp M = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { precondition(x, y); };
-    LayeredResult r; GmresResult g = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
+    LayeredResult r; GmresResult g;
+    if (precond_steps_ > 0) {
+        // Vorkonditionierer: einige GMRES-Schritte auf dem System ohne E mit tanh(d B / 2) als Chebyshev-Polynom (Fehler < 1e-2, keine
+        // Resolventen), lokal vorkonditioniert; die innere Loesung haengt vom Vektor ab, daher flexibles GMRES aussen
+        LinOp A0 = [&](const std::vector<cplx>& x, std::vector<cplx>& y) { apply_impl(x, y, false, true); };
+        LinOp Mi = [&](const std::vector<cplx>& v, std::vector<cplx>& z) { z.clear(); gmres(A0, v, z, &M, 1e-14, precond_steps_, precond_steps_); };
+        g = fgmres(A, b, r.h, Mi, o.tol, o.restart, o.max_iter);
+    } else g = gmres(A, b, r.h, &M, o.tol, o.restart, o.max_iter);
     r.iterations = g.iterations; r.residual = g.rel_residual;
+    cur_inner_tol_ = opt_.inner_tol;
     return r;
 }
 

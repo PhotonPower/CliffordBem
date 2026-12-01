@@ -2,7 +2,7 @@
 // neutrale Schicht gegen den homogenen Koerper, Glasschale duenn und dick gegen Aden-Kerker (dieselben exakten Werte wie
 // test_twoport), Grenzfall duenner Schicht gegen die Naeherung erster Ordnung (v0.73), chirale Schale (CD gegen
 // mie_chiral_layered.py, Spiegelsymmetrie), Mehrfachschichten (Zerlegung, Oxid + Glas), Unterteilung dicker Schichten,
-// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld; Dipole aussen und im Kern (v0.78); Kraefte und Impulsbilanz (v0.79).
+// zwei Koerper (Additivitaet); Felder in Kern und Schicht (v0.77) gegen Mie, Nullfeld; Dipole aussen und im Kern (v0.78); Kraefte und Impulsbilanz (v0.79); Vorkonditionierer (v0.80).
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -79,7 +79,7 @@ int main() {
             std::printf("  Glas d = %.2f: sigma %.6f (exakt %.6f, %+.3f %%), %d It., %zu Teilschichten, %d Pole, innen %.1f It.\n", dd[i],
                         r.sigma_ext, ex[i], 100 * (r.sigma_ext / ex[i] - 1), r.iterations, P.layers(), P.poles(), P.mean_inner_iterations());
             CHECK(std::abs(r.sigma_ext / ex[i] - 1) < 3e-3, "Zweitor zu ungenau bei d = %.2f", dd[i]);
-            // Toleranz 1e-10: d = 0,2 (zwei Teilschichten) braucht 134 Iterationen, bei 1e-6 nur 82 (Endspurt der Konvergenz)
+            // Toleranz 1e-10: d = 0,2 (zwei Teilschichten) braucht 58 Iterationen (v0.80; nur lokal vorkonditioniert 134)
             CHECK(r.iterations < 160, "Zweitor: zu viele Iterationen bei d = %.2f (%d)", dd[i], r.iterations);
         }
     }
@@ -201,7 +201,8 @@ int main() {
     // 10. Dipole (v0.78), Wasser aussen. (a) Dipol aussen bei r = 1,3 vor einem Goldkern mit Wasserschicht bis 1,05 (Schicht aus
     //     Aussenmedium: Mie der Goldkugel, Werte wie test_curved_layered (8)), 2 x 720; gemessen radial +0,69 % (exakte Formulierung
     //     +0,38 %), tangential +3,4 % (+3,9 %), strahlend <= 4e-4. (b) verlustfreier Kern eps 4 mit Glasschale bis 1,2, Dipol im Kern:
-    //     nicht strahlend = 0 bis auf die Diskretisierung (gemessen 4,8e-5); (c) Reziprozitaet Kern - aussen (5,7e-5); (d) Dipol in
+    //     nicht strahlend = 0 bis auf die Diskretisierung (gemessen 2,7e-4; v0.78 mit dem Erzeuger in der Schichtmitte 4,8e-5);
+    //     (c) Reziprozitaet Kern - aussen (2,3e-4; v0.78 5,7e-5); (d) Dipol in
     //     der Schicht abgelehnt (dort tangential +55 %, siehe curved_twoport_problem.hpp)
     {
         const Medium water{1.7689, 1.0, 0.0}, eps4{4.0};
@@ -289,6 +290,23 @@ int main() {
             std::printf("  Impulsbilanz im chiralen Wasser, Glaskern mit Glasschicht (2 x 720): %.1e\n", e);
             CHECK(e < 1e-2, "Impulsbilanz im chiralen Aussenraum: %.1e", e);
         }
+    }
+    // 12. Vorkonditionierer (v0.80): innere Schritte auf dem System ohne E (tanh als Chebyshev-Polynom) gegen nur lokal; gleiche
+    //     Loesung, weniger Iterationen (Glas d = 0,2, zwei Teilschichten, 320 Elemente; gemessen bei Toleranz 1e-8 107 -> 47,
+    //     sigma gleich auf 1,5e-8)
+    {
+        int it[2]; real sg[2];
+        for (int k = 0; k < 2; ++k) {
+            TwoPortOptions o; o.precond_steps = k ? -1 : 0;
+            const CurvedTwoPortProblem P({shell(0.2, glass)}, om, {}, hp, EntryParams{}, CurvedNearParams{}, o);
+            SolveOptions s6; s6.tol = 1e-8;
+            const auto r = P.solve_plane_wave(d, px, s6);
+            it[k] = r.iterations; sg[k] = r.sigma_ext;
+            if (k) CHECK(P.precond_steps() == 5, "Vorkonditionierer nicht automatisch eingeschaltet (%d)", P.precond_steps());
+        }
+        std::printf("  Vorkonditionierer, Glas d = 0,2 (Toleranz 1e-8): %d -> %d Iterationen, sigma gleich auf %.1e\n", it[0], it[1], std::abs(sg[1] / sg[0] - 1));
+        CHECK(it[1] < 0.6 * it[0], "innerer Vorkonditionierer spart zu wenig: %d -> %d", it[0], it[1]);
+        CHECK(std::abs(sg[1] / sg[0] - 1) < 1e-6, "Vorkonditionierer aendert die Loesung");
     }
     REPORT();
 }
