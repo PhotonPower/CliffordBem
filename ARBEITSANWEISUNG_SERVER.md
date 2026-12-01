@@ -25,7 +25,7 @@ Deine Arbeit, in dieser Reihenfolge:
 | B | Laufzeit der ACA auf Quadraturpunkten (v0.64) messen und über die Voreinstellung entscheiden | Messtabelle, Entscheidung nach Regel |
 | C | Messen, wohin beim Lösen gekrümmter Elemente die Zeit geht (nichts umbauen) | Messtabelle, Aussage zum größten Hebel |
 | D | Dokumentation nachtragen | Zahlen in `docs/`, `CLAUDE.md`, `CHANGELOG.md` |
-| E | Branch pushen, Pull Request öffnen, **nicht mergen** | PR-Link |
+| E | Branch pushen, Pull Request öffnen, **mergen, wenn grün** (Regel in Abschnitt 7) | PR-Link, Merge-Commit |
 
 Phase A hat Vorrang. Wenn sie Fehler aufdeckt, ist ihre gründliche Klärung wichtiger als B und C. Ein ehrliches „bringt
 hier nichts“ oder „Test X zeigt einen echten Fehler, Ursache Y“ ist ein vollwertiges Ergebnis. Schöne Zahlen ohne Messung
@@ -40,7 +40,7 @@ sind wertlos.
    - Commit-Autor: `git -c user.name="Claude (Anthropic)" -c user.email="noreply@anthropic.com" commit …`.
    - Ctest immer mit `OMP_NUM_THREADS=1`: Einige Tests vergleichen bitgenau.
    - „Erst messen, dann bauen“; bestehende Pfade nicht verändern.
-2. **Nichts auf `main` committen, nichts mergen, keine History umschreiben** (kein `--force`, kein `rebase` bereits
+2. **Nichts direkt auf `main` committen, keine History umschreiben** (kein `--force`, kein `rebase` bereits
    gepushter Commits). Alles kommt als neue Commits auf `v0.75-chirale-duennschicht`.
 3. **Keine Toleranz lockern, ohne die Ursache verstanden zu haben.** Wer eine Grenze ändert, schreibt die gemessenen Werte
    und die Begründung in den Testkommentar und in den Bericht. Abschnitt 3.4 regelt das genau.
@@ -323,7 +323,30 @@ Die PR-Beschreibung (`pr.md`) enthält:
 3. die Tabellen aus Phase B und C und die Entscheidung zu `point_aca`,
 4. offene Punkte.
 
-**Nicht mergen.** Das macht der Nutzer.
+**Mergen, wenn grün.** Der Nutzer hat den Merge freigegeben, aber nur unter allen diesen Bedingungen:
+
+1. Die volle Suite auf Linux ist grün: `OMP_NUM_THREADS=1 ctest --test-dir build --output-on-failure` meldet
+   „100% tests passed“ (31 von 31), auf dem letzten Commit des Branches, frisch gebaut.
+2. `tools/make_stubs.py --check` meldet „Stub-Datei aktuell“.
+3. Jede geänderte Grenze ist nach Abschnitt 3.4 begründet: Ursache verstanden, Messwerte im Testkommentar und im PR.
+   Eine Grenze, die nur gelockert wurde, damit der Test besteht, zählt **nicht** als grün.
+4. Kein echter Fehler ist offen. Ein Fehler, den du gefunden, aber nicht behoben hast, verhindert den Merge.
+5. Der PR ist mergebar (`gh pr view --json mergeable` ergibt `MERGEABLE`), `main` ist seit dem Abzweig nicht weitergelaufen
+   oder der Merge ist konfliktfrei.
+
+Phase B und C müssen dafür nicht fertig sein; ihre Ergebnisse dürfen in einem späteren PR folgen. Sind alle Bedingungen
+erfüllt:
+
+```bash
+gh pr merge --merge
+```
+
+Mit `--merge`, nicht `--squash` oder `--rebase`: Die Versions-Commits v0.64–v0.75 bleiben einzeln in der History. Den
+Branch nicht löschen (ohne `--delete-branch` bleibt er stehen). Prüfe danach mit `git fetch && git log --oneline -3 origin/main`, dass der Merge-Commit auf `main`
+liegt.
+
+Ist auch nur eine Bedingung nicht erfüllt: **nicht mergen.** Lass den PR offen, schreibe in den PR und in den Bericht,
+welche Bedingung fehlt und warum. Dann entscheidet der Nutzer.
 
 ---
 
@@ -337,7 +360,7 @@ Kurz, mit Zahlen, in dieser Reihenfolge:
 2. Tabelle Phase B: je n und Threadzahl die H-Matrix-Zeit beider Verfahren, Gewinn in %, Rang, Speicher, Produktfehler,
    σ-Differenz, Aufbau und Lösen des ganzen Problems. Dazu die Entscheidung nach 4.2.
 3. Tabelle Phase C und die Aussage, wo beim Lösen der Hebel liegt, mit grober Schätzung des möglichen Gewinns.
-4. Link zum Pull Request.
+4. Link zum Pull Request und ob er gemergt ist. Wenn nicht: welche Bedingung aus Abschnitt 7 fehlt.
 5. Alles, was unerwartet war oder was du nicht klären konntest.
 
 ---
