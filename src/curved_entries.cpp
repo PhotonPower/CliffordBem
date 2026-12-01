@@ -210,6 +210,24 @@ std::shared_ptr<const CurvedNearStatic> curved_near_static_part(const CurvedNear
     return out;
 }
 
+std::shared_ptr<const CurvedNearStatic> CurvedNearCache::get(const QuadraticMesh& mesh, const EntryParams& ep, const CurvedNearParams& np) {
+    const real cs = curved_mesh_checksum(mesh);
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& it : items_)
+        if (it->elements == mesh.size() && std::abs(it->checksum - cs) <= 1e-9 * (1 + std::abs(cs)) && same_near_quadrature(it->prm, it->np, ep, np)) {
+            ++hits_; return it;
+        }
+    ++misses_;
+    items_.push_back(curved_near_static(mesh, ep, np));
+    return items_.back();
+}
+void CurvedNearCache::put(std::shared_ptr<const CurvedNearStatic> st) { std::lock_guard<std::mutex> lk(mu_); if (st) items_.push_back(std::move(st)); }
+std::size_t CurvedNearCache::size() const { std::lock_guard<std::mutex> lk(mu_); return items_.size(); }
+std::size_t CurvedNearCache::hits() const { std::lock_guard<std::mutex> lk(mu_); return hits_; }
+std::size_t CurvedNearCache::misses() const { std::lock_guard<std::mutex> lk(mu_); return misses_; }
+double CurvedNearCache::seconds() const { std::lock_guard<std::mutex> lk(mu_); double t = 0; for (const auto& it : items_) t += it->seconds; return t; }
+void CurvedNearCache::clear() { std::lock_guard<std::mutex> lk(mu_); items_.clear(); hits_ = misses_ = 0; }
+
 real curved_mesh_checksum(const QuadraticMesh& m) {
     real s = 0; std::size_t c = 0;
     for (const Vec3& p : m.flat.P) s += (++c % 7 + 1) * (p.x + 2 * p.y + 3 * p.z);

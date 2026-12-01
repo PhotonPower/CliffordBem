@@ -11,7 +11,7 @@
 // (7) anisotrope Sauter-Schwab-Ordnungen (v0.53) gegen eine hohe isotrope Ordnung;
 // (8) H-Matrix in einfacher Genauigkeit (v0.56) gegen double;
 // (9) chirales Aussenmedium (v0.59) gegen Mie und Gegenproben;
-// (11) statische Nahanteile (v0.81).
+// (11) statische Nahanteile (v0.81), Zwischenspeicher (v0.82).
 #include <cstdio>
 
 #include "check.hpp"
@@ -362,6 +362,15 @@ static void test_static_split() {
     bool thrown = false;
     try { CurvedKernelEntries X(quadratic_icosphere(3), 0.5, st); } catch (const std::invalid_argument&) { thrown = true; }
     CHECK(thrown, "statische Nahanteile eines fremden Netzes nicht abgelehnt");
+    // Zwischenspeicher (v0.82): zwei Wellenlaengen, einmal gerechnet; Ergebnis wie ohne Speicher
+    auto cache = std::make_shared<CurvedNearCache>();
+    for (real om : {0.45, 0.5}) {
+        const real a1 = CurvedScatteringProblem({m}, {gold}, om, water, curved_hmatrix_params(), {}, {}, nullptr, cache).solve_plane_wave(d, px, so).sigma_ext;
+        const real a0 = CurvedScatteringProblem({m}, {gold}, om, water).solve_plane_wave(d, px, so).sigma_ext;
+        CHECK(std::abs(a1 / a0 - 1) < 1e-10, "Zwischenspeicher aendert das Ergebnis: %.1e", a1 / a0 - 1);
+    }
+    std::printf("  (11) Zwischenspeicher, zwei Wellenlaengen: %zu Netz, %zu Treffer\n", cache->size(), cache->hits());
+    CHECK(cache->size() == 1 && cache->misses() == 1 && cache->hits() == 1, "Zwischenspeicher: %zu / %zu / %zu", cache->size(), cache->misses(), cache->hits());
 }
 
 int main() {

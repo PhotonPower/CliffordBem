@@ -239,15 +239,16 @@ std::vector<QuadraticMesh> CurvedTwoPortProblem::layer_surfaces(const QuadraticM
 }
 
 CurvedTwoPortProblem::CurvedTwoPortProblem(const QuadraticMesh& core_surface, const Medium& core, const std::vector<Coating>& layers, real omega,
-                                           Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np, TwoPortOptions opt)
+                                           Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np, TwoPortOptions opt,
+                                           std::shared_ptr<CurvedNearCache> near_cache)
     : outer_m_(outer), omega_(omega), opt_(opt) {
-    build({CurvedTwoPortBody{layer_surfaces(core_surface, layers), core, layers}}, hp, ep, np);
+    build({CurvedTwoPortBody{layer_surfaces(core_surface, layers), core, layers}}, hp, ep, np, near_cache);
 }
 
 CurvedTwoPortProblem::CurvedTwoPortProblem(const std::vector<CurvedTwoPortBody>& bodies, real omega, Medium outer, HMatrixParams hp,
-                                           EntryParams ep, CurvedNearParams np, TwoPortOptions opt)
+                                           EntryParams ep, CurvedNearParams np, TwoPortOptions opt, std::shared_ptr<CurvedNearCache> near_cache)
     : outer_m_(outer), omega_(omega), opt_(opt) {
-    build(bodies, hp, ep, np);
+    build(bodies, hp, ep, np, near_cache);
 }
 
 void CurvedTwoPortProblem::setup_body(Body& Bd) {
@@ -361,7 +362,8 @@ void CurvedTwoPortProblem::setup_body(Body& Bd) {
     }
 }
 
-void CurvedTwoPortProblem::build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np) {
+void CurvedTwoPortProblem::build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np,
+                                 std::shared_ptr<CurvedNearCache> near_cache) {
     if (bodies.empty()) throw std::invalid_argument("CurvedTwoPort: keine Koerper");
     for (auto& bd : bodies) {
         if (bd.layers.empty() || bd.surfaces.size() != bd.layers.size() + 1)
@@ -387,8 +389,10 @@ void CurvedTwoPortProblem::build(std::vector<CurvedTwoPortBody> bodies, HMatrixP
     std::vector<QuadraticMesh> outs; for (auto& b : B_) outs.push_back(b->S.back());
     { std::vector<const TriangleMesh*> ps; for (auto& o : outs) ps.push_back(&o.flat); require_separated_all(ps, {}, "CurvedTwoPortProblem (Aussenflaechen)"); }
     outer_all_ = merge_quadratic(outs);
+    const auto cache = near_cache ? near_cache : std::make_shared<CurvedNearCache>();
     auto add = [&](const QuadraticMesh& mesh, cplx k) -> const CurvedCauchyOperator* {
-        ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
+        if (np.static_split && ep.cache_near) ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, cache->get(mesh, ep, np), ep, np));
+        else ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
         hms_.push_back(std::make_unique<CurvedHMatrix>(*ents_.back(), hp));
         cops_.push_back(std::make_unique<CurvedCauchyOperator>(mesh, *hms_.back()));
         return cops_.back().get();

@@ -128,8 +128,10 @@ private:
 
 class CurvedLayeredScatteringProblem {
 public:
+    // near_cache (v0.82): statische Nahanteile je Gebietsrand aus dem Zwischenspeicher (Spektren: denselben an jede Wellenlaenge);
+    // ohne einen eigenen, der beide Helizitaeten chiraler Gebiete teilt
     CurvedLayeredScatteringProblem(const CurvedLayeredGeometry& g, real omega, HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {},
-                                   CurvedNearParams np = curved_layered_near_params());
+                                   CurvedNearParams np = curved_layered_near_params(), std::shared_ptr<CurvedNearCache> near_cache = nullptr);
     LayeredResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
     // beliebige Anregung (v0.65): be = Spur des einfallenden Feldes auf exterior_mesh() (z. B. project_incident_curved);
     // r.h = Aussenspuren aller Flaechen wie bei solve_plane_wave, sigma_ext und forward bleiben 0

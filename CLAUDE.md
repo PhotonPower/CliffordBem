@@ -4,7 +4,7 @@ Koordinatenfreie Galerkin-Randelementmethode (BEM) der Nano-Optik in der komplex
 Streuung, Nahfeld, Dipolemission und optische Kräfte an (auch chiralen, beschichteten, mehreren) Körpern. C++17-Kern ohne
 externe Abhängigkeiten, optionale Python-Anbindung (pybind11). Sprache des Projekts: **Deutsch**.
 
-**Stand: v0.81** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
+**Stand: v0.82** (siehe `CHANGELOG.md`, neueste Version oben). Drei Diskretisierungen stehen nebeneinander:
 
 | Dichten / Geometrie | Klasse | seit | Genauigkeit an der Kugel (320 Elemente) |
 |---|---|---|---|
@@ -167,7 +167,7 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Mehrbenutzer-Rechner –, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
    6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Seit v0.81 Nahpaare aus statischen Anteilen (ein reeller Durchlauf je Netz,
    je Wellenzahl nur der glatte Rest; Mac grob: Aufbau −31 bis −49 %, Spektren −46 bis −70 %); verbleibend vor allem die H-Matrizen.
-   Offen: dasselbe für geschichtete Körper und das Zweitor (je Gebiet bzw. Fläche eigene Anteile; Spektren noch ohne Weitergabe).
+   Seit v0.82 für alle gekrümmten Klassen über `CurvedNearCache` (Spektren: denselben Speicher an jede Wellenlänge).
    Sauter-Schwab auf verzerrten Elementen (längste Kante/Höhe > 1,7) konvergiert langsam (Ausreißer bis 10⁻⁴ auf
    Gmsh-Netzen) – Ordnung nach Elementform wählen? Lösen kostet so viel wie der Aufbau. Immer erst messen.
 2. **Nahfeld und Kräfte auf gekrümmten Elementen (Rest):** Karten seit v0.61 mit H-Matrix (ab 4 000 Punkten, so schnell

@@ -18,6 +18,7 @@
 #include <array>
 #include <complex>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "cbem/assembly/kernel_entries.hpp"
@@ -115,6 +116,26 @@ std::shared_ptr<const CurvedNearStatic> curved_near_static(const QuadraticMesh& 
 std::shared_ptr<const CurvedNearStatic> curved_near_static_part(const CurvedNearStatic& st, const QuadraticMesh& part, std::size_t begin);
 // Pruefsumme der Geometrie (Knoten und Kantenmitten)
 real curved_mesh_checksum(const QuadraticMesh& mesh);
+
+// Zwischenspeicher statischer Nahanteile (v0.82): je Netz (Elementzahl, Pruefsumme) und Quadraturparameter einmal gerechnet und an
+// alle Operatoren weitergegeben, die dasselbe Netz benutzen -- Aussen- und Innenoperatoren, beide Helizitaeten chiraler Gebiete,
+// alle Gebiete geschichteter Koerper, die Flaechen des Zweitors und vor allem alle Wellenlaengen eines Spektrums (denselben
+// Speicher an jedes Problem uebergeben). Thread-sicher.
+class CurvedNearCache {
+public:
+    // vorhandene Anteile oder neu gerechnet (und abgelegt)
+    std::shared_ptr<const CurvedNearStatic> get(const QuadraticMesh& mesh, const EntryParams& ep, const CurvedNearParams& np);
+    void put(std::shared_ptr<const CurvedNearStatic> st);
+    std::size_t size() const;
+    std::size_t hits() const;
+    std::size_t misses() const;
+    double seconds() const;                                  // Rechenzeit aller abgelegten Anteile
+    void clear();
+private:
+    mutable std::mutex mu_;
+    std::vector<std::shared_ptr<const CurvedNearStatic>> items_;
+    std::size_t hits_ = 0, misses_ = 0;
+};
 
 class CurvedKernelEntries {
 public:

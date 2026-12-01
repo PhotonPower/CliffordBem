@@ -84,7 +84,7 @@ void CurvedLayeredTransmissionOperator::apply(const std::vector<cplx>& x, std::v
 }
 
 CurvedLayeredScatteringProblem::CurvedLayeredScatteringProblem(const CurvedLayeredGeometry& g, real omega, HMatrixParams hp, EntryParams ep,
-                                                               CurvedNearParams np)
+                                                               CurvedNearParams np, std::shared_ptr<CurvedNearCache> near_cache)
     : g_(g), omega_(omega) {
     const std::size_t S = g_.surfaces.size(), NR = g_.region_medium.size();
     if (S == 0) throw std::invalid_argument("CurvedLayeredScatteringProblem: keine Flaechen");
@@ -113,8 +113,10 @@ CurvedLayeredScatteringProblem::CurvedLayeredScatteringProblem(const CurvedLayer
                                  s < g_.thin_inner_fraction.size() ? g_.thin_inner_fraction[s] : 0.0, omega_, JG, &coup);
     }
 
+    const auto cache = near_cache ? near_cache : std::make_shared<CurvedNearCache>();
     auto add = [&](const QuadraticMesh& mesh, cplx k) -> CurvedCauchyOperator* {
-        ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
+        if (np.static_split && ep.cache_near) ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, cache->get(mesh, ep, np), ep, np));
+        else ents_.push_back(std::make_unique<CurvedKernelEntries>(mesh, k, ep, np));
         hms_.push_back(std::make_unique<CurvedHMatrix>(*ents_.back(), hp));
         cops_.push_back(std::make_unique<CurvedCauchyOperator>(mesh, *hms_.back()));
         return cops_.back().get();

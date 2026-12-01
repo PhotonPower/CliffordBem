@@ -85,13 +85,15 @@ CurvedDiracOperator curved_dirac_operator(const QuadraticMesh& m, const std::vec
 class CurvedTwoPortProblem {
 public:
     // ein Koerper, Schichtflaechen als Parallelflaechen der Kernflaeche (offset_surface, kumulative Dicken)
+    // near_cache (v0.82): statische Nahanteile der Aussen- und Kernflaechen aus dem Zwischenspeicher (Spektren)
     CurvedTwoPortProblem(const QuadraticMesh& core_surface, const Medium& core, const std::vector<Coating>& layers, real omega,
                          Medium outer = {}, HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {}, CurvedNearParams np = {},
-                         TwoPortOptions opt = {});
+                         TwoPortOptions opt = {}, std::shared_ptr<CurvedNearCache> near_cache = nullptr);
     // mehrere Koerper mit eigenen Flaechen (z. B. konzentrische quadratic_icosphere): E_2 auf der Vereinigung der
     // Aussenflaechen, E_1 blockdiagonal; Unbekannte [X_L aller Koerper | v aller Koerper | Zwischenspuren je Koerper]
     CurvedTwoPortProblem(const std::vector<CurvedTwoPortBody>& bodies, real omega, Medium outer = {},
-                         HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {}, CurvedNearParams np = {}, TwoPortOptions opt = {});
+                         HMatrixParams hp = curved_hmatrix_params(), EntryParams ep = {}, CurvedNearParams np = {}, TwoPortOptions opt = {},
+                         std::shared_ptr<CurvedNearCache> near_cache = nullptr);
     static std::vector<QuadraticMesh> layer_surfaces(const QuadraticMesh& core_surface, const std::vector<Coating>& layers);
     LayeredResult solve_plane_wave(const Vec3& d, const CVec3& p, const SolveOptions& o = {}) const;
     // beliebige einfallende Spur auf exterior_mesh() (24 N_aussen, z. B. project_incident_curved); r.h: Gesamtvektor
@@ -201,7 +203,7 @@ private:
     NearFieldEval make_eval(const std::vector<cplx>& h, std::vector<cplx> be, std::shared_ptr<const IncidentField> inc, int src,
                             std::vector<cplx> fsrc, const NearFieldOptions& opt) const;
     void dipole_traces(const Vec3& r0, const IncidentField& F, const Medium& m, int src, std::vector<cplx>& be, std::vector<cplx>& fsrc) const;
-    void build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np);
+    void build(std::vector<CurvedTwoPortBody> bodies, HMatrixParams hp, EntryParams ep, CurvedNearParams np, std::shared_ptr<CurvedNearCache> cache);
     void setup_body(Body& Bd);
     void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw) const;
     void apply_g(const Layer& Ly, const std::vector<cplx>& w, std::vector<cplx>& gw, real tol) const;

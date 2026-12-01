@@ -687,6 +687,24 @@ def test_curved_spectrum_static():
         assert abs(a / b - 1) < 1e-10 and abs(b / c - 1) < 3e-6, (a / b - 1, b / c - 1)      # 180 Elemente: 1,2e-6
         assert P.near_static is not None and P.near_static.pairs == st.pairs
     assert raises(ValueError, cb.CurvedScatteringProblem, cb.quadratic_icosphere(2), cb.Medium(eps=2.25), 0.5, near_static=st)
+    # Zwischenspeicher (v0.82): ein Speicher fuer alle Wellenlaengen und alle Klassen; Ergebnisse gleich der Rechnung ohne Speicher
+    cache = cb.CurvedNearCache()
+    q2, q2s = cb.quadratic_icosphere(2), cb.quadratic_icosphere(2, 1.2)
+    glass = cb.Medium(eps=2.25)
+    for om in (0.45, 0.55):
+        gold = cb.Medium(eps=-11 + 20 * (om - 0.5) + 1.2j)
+        g = cb.CurvedLayeredGeometry(water)
+        g.add_layered_body([q2s, q2], [glass, gold])
+        a = cb.CurvedLayeredScatteringProblem(g, om, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        b = cb.CurvedLayeredScatteringProblem(g, om).solve_plane_wave(Z, X, so).sigma_ext
+        body = cb.CurvedTwoPortBody([q2, q2s], gold, [cb.Coating(0.2, glass)])
+        c = cb.CurvedTwoPortProblem([body], om, water, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        e = cb.CurvedTwoPortProblem([body], om, water).solve_plane_wave(Z, X, so).sigma_ext
+        f = cb.CurvedScatteringProblem(q2, gold, om, outer=water, near_cache=cache).solve_plane_wave(Z, X, so).sigma_ext
+        assert abs(a / b - 1) < 1e-10 and abs(c / e - 1) < 1e-10 and f > 0
+    # geschichtet (curved_layered_near_params): Kugel, Schale, Vereinigung beider (Rand der Schale); Zweitor und Kugel mit der
+    # Voreinstellung (andere Quadratur, eigene Eintraege): Kugel, Schale. Ab der zweiten Wellenlaenge alles aus dem Speicher.
+    assert len(cache) == 5 and cache.misses == 5 and cache.hits == 7 and cache.seconds > 0, (len(cache), cache.misses, cache.hits)
 
 
 def test_curved_layered():

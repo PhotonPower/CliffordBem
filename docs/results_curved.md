@@ -1793,4 +1793,25 @@ Außenoperator teilen ihn); `CurvedNearParams.static_split = False` rechnet wie 
 `P.near_static()` einer früheren Wellenlänge an `CurvedScatteringProblem(..., near_static=st)` übergeben; mehrere Körper
 nehmen ihre Teile daraus (`curved_near_static_part`). Ein fremdes Netz (Elementzahl, Prüfsumme der Knoten) oder andere
 Quadraturparameter werden abgelehnt. Geschichtete Körper und das Zweitor nutzen die Zerlegung je Operator (Voreinstellung),
-geben die Anteile aber noch nicht über Wellenlängen weiter.
+geben die Anteile aber noch nicht über Wellenlängen weiter (seit v0.82: `CurvedNearCache`, nächster Abschnitt).
+
+### Zwischenspeicher für alle Klassen (v0.82)
+
+`CurvedNearCache` hält die statischen Anteile je Netz (Elementzahl, Prüfsumme der Knoten) und Quadraturparametern und rechnet
+nur, was fehlt (thread-sicher). `CurvedScatteringProblem`, `CurvedLayeredScatteringProblem` und `CurvedTwoPortProblem` nehmen
+ihn als `near_cache`; ohne legen die beiden letzten einen eigenen an, damit gleiche Netze innerhalb eines Problems (beide
+Helizitäten chiraler Gebiete) die Anteile teilen. Für ein Spektrum denselben Speicher an jede Wellenlänge übergeben. Geschichtete
+Körper rechnen mit `curved_layered_near_params()`, die anderen Klassen mit der Voreinstellung – andere Quadratur, also eigene
+Einträge im Speicher.
+
+Aufbau, vier Wellenlängen, Goldkern mit Glasschale in Wasser, 2 × 320 Elemente (Mac, grob; „ohne“ schon mit den statischen
+Anteilen je Operator aus v0.81):
+
+| | ohne Speicher | mit Speicher |
+|---|---:|---:|
+| geschichtet, d = 0,2 | 11,9 s | 6,0 s (−50 %) |
+| geschichtet, d = 0,05 | 54,8 s | 16,5 s (−70 %) |
+| Zweitor, d = 0,2 / 0,05 | 4,2 s / 4,4 s | 2,1 s / 2,1 s (−51 / −52 %) |
+
+Dünne Schichten gewinnen am meisten: Dort ist die Nahquadratur zwischen den dicht liegenden Flächen der teuerste Teil (v0.63).
+Die Ergebnisse sind gleich (σ auf 4·10⁻¹⁵; dieselben Anteile, nur einmal gerechnet).

@@ -62,7 +62,7 @@ cplx forward_amplitude_curved(const QuadraticMesh& m, const std::vector<cplx>& h
 
 CurvedScatteringProblem::CurvedScatteringProblem(const std::vector<QuadraticMesh>& bodies, const std::vector<Medium>& media, real omega,
                                                  Medium outer, HMatrixParams hp, EntryParams ep, CurvedNearParams np,
-                                                 std::shared_ptr<const CurvedNearStatic> near_static)
+                                                 std::shared_ptr<const CurvedNearStatic> near_static, std::shared_ptr<CurvedNearCache> near_cache)
     : parts_(bodies), omega_(omega), outer_(outer) {
     if (media.size() != bodies.size() || bodies.empty()) throw std::invalid_argument("CurvedScatteringProblem: ein Medium je Koerper");
     { std::vector<const TriangleMesh*> ps; for (auto& b : parts_) ps.push_back(&b.flat); require_separated_all(ps, {}, "CurvedScatteringProblem"); }
@@ -70,7 +70,7 @@ CurvedScatteringProblem::CurvedScatteringProblem(const std::vector<QuadraticMesh
     // statische Nahanteile (v0.81): einmal fuer die Vereinigung, Teile je Koerper daraus; Aussen- und Innenoperatoren teilen sie
     std::vector<std::shared_ptr<const CurvedNearStatic>> st_part;
     if (np.static_split && ep.cache_near) {
-        st_ = near_static ? near_static : curved_near_static(all_, ep, np);
+        st_ = near_static ? near_static : near_cache ? near_cache->get(all_, ep, np) : curved_near_static(all_, ep, np);
         for (std::size_t b = 0; b < parts_.size(); ++b) st_part.push_back(parts_.size() == 1 ? st_ : curved_near_static_part(*st_, parts_[b], begin_[b]));
     }
     const std::shared_ptr<const CurvedNearStatic>* cur = nullptr;          // statische Anteile fuer das naechste add
