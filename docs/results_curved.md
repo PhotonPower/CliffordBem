@@ -1162,8 +1162,9 @@ und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespe
 
 σ_ext der Goldkugel (320 Elemente) ändert sich um 7,9·10⁻⁹ relativ, weit unter der Quadratur (≈ 2·10⁻⁸).
 
-**Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
-wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.
+**Laufzeit:** noch nicht gemessen (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Der Linux-Rechner ist ein
+Mehrbenutzer-Rechner, der Mac hat zu wenig Speicher; Laufzeiten brauchen einen Rechner ohne fremde Last. Danach wird über
+die Voreinstellung in `curved_hmatrix_params()` entschieden.
 
 ## Nahfeld und Kräfte für geschichtete Körper (v0.65)
 
@@ -1548,8 +1549,9 @@ Block von tanh(dB/2) je Element im Vorkonditionierer (aus dem Diagonalblock von 
 üblichen Toleranz 10⁻⁶ sind es 82. Offen: ein Vorkonditionierer, der die Kopplung über die Schichten kennt.
 
 **Kosten.** Zwei H-Matrizen wie beim homogenen Körper mit zwei getrennten Flächen, keine Nahquadratur zwischen den Flächen; B_G
-und die Resolventen sind dünnbesetzt (Spektralradius von B_G etwa 28 bei 320 Elementen, ein Pol bis d = 0,2). Zeiten auf dem
-Linux-Rechner sind noch zu messen, ebenso der Vergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05.
+und die Resolventen sind dünnbesetzt (Spektralradius von B_G etwa 28 bei 320 Elementen, ein Pol bis d = 0,2). Laufzeiten und
+der Zeitvergleich mit der exakten Formulierung (v0.62/v0.63) bei d = 0,01–0,05 sind offen: Sie brauchen einen Rechner ohne
+fremde Last (der Linux-Rechner ist ein Mehrbenutzer-Rechner).
 
 Python: `CurvedTwoPortProblem`, `CurvedTwoPortBody` (`docs/python.md`). Die Außenspur (`exterior_trace`) arbeitet mit
 `exterior_near_field_curved` und den Kraftfunktionen; Felder in Kern und Schicht, Dipole und Kräfte mit Quellen in der Schicht

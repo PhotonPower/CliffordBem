@@ -131,7 +131,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
   Rückfall auf `__muldc3` (sichtbar mit `objdump -dr datei.obj | grep __muldc3`); das verhindert die Vektorisierung. In
   inneren Schleifen reell rechnen und in lokalen Feldern akkumulieren (v0.54: Produkt fast doppelt so schnell, bitgleich);
   seit v0.55 baut die Bibliothek mit `-fcx-fortran-rules` (`CBEM_FAST_COMPLEX`), dann gibt es keine Aufrufstellen mehr.
-  Laufzeiten nie nur für den Aufbau messen: das Lösen kostete bei 1 280 Elementen ebenso viel.
+  Laufzeiten nie nur für den Aufbau messen: das Lösen kostete bei 1 280 Elementen ebenso viel. Keine Laufzeiten auf dem
+  Linux-Rechner (Mehrbenutzer, fremde Last) und keine auf dem Mac (8 GB, Auslagerung).
 - Prototypen mit eigenen `CBEM_OMP`-Schleifen mit `-DCBEM_USE_OPENMP` bauen (sonst laufen nur die Bibliotheksschleifen
   parallel; v0.61 sah die H-Matrix deshalb zunächst fünfmal zu langsam aus). Laufzeiten mit Threads über die Summe der
   Blockzeiten gegen die Wandzeit prüfen.
@@ -160,7 +161,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 
 1. **Aufbau gekrümmter Elemente weiter beschleunigen**: auf dem Windows-Rechner (v0.57) 23 s bei 1 280 Elementen
    (Gold, ein Kern, `prototype/curved/build_profile.cpp`): H-Matrizen ≈ 11 s (ACA auf Quadraturpunkten seit v0.64 eingebaut,
-   `HMatrixParams::point_aca`, Laufzeit auf dem Linux-Rechner noch zu messen, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
+   `HMatrixParams::point_aca`, Laufzeit noch zu messen – nur auf einem Rechner ohne fremde Last, der Linux-Rechner ist ein
+   Mehrbenutzer-Rechner –, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
    6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Kein großer Einzelhebel mehr (results_curved.md).
    Sauter-Schwab auf verzerrten Elementen (längste Kante/Höhe > 1,7) konvergiert langsam (Ausreißer bis 10⁻⁴ auf
    Gmsh-Netzen) – Ordnung nach Elementform wählen? Lösen kostet so viel wie der Aufbau. Immer erst messen.
