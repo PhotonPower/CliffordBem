@@ -828,6 +828,6 @@ Gebiets.
 
 Die Konvergenz ist O(h²), wie für stückweise konstante Dichten zu erwarten (gekrümmte Elemente: 0,19 % / 0,040 % bei
 320 / 720 Elementen). Ein Außenpunkt ist bitgleich zu `exterior_near_field`; das Nullfeld der Kern-Schale-Kugel (Glas bis
-1,2, 2 × 5 120) beträgt 2·10⁻⁴. Testteil `test_layered` (6) und `test_layered_interior_fields` (Python) sind geschrieben,
-aber noch nicht gelaufen. Python: `exterior_mesh`, `exterior_trace`, `exterior_medium`, `solve_rhs`, `near_field` (ebene
+1,2, 2 × 5 120) beträgt 2·10⁻⁴. Testteil `test_layered` (6) und `test_layered_interior_fields` (Python) laufen seit der
+Linux-Prüfung nach v0.75 mit denselben Werten wie auf dem Mac (1,67 % / 0,42 %, Nullfeld 2,0·10⁻⁴; Grenzen 3 % / 0,8 % und 10⁻³). Python: `exterior_mesh`, `exterior_trace`, `exterior_medium`, `solve_rhs`, `near_field` (ebene
 Welle oder Kernfeld; dict mit `region`), `region_representation`, `locate`.
