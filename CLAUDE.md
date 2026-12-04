@@ -42,6 +42,12 @@ pip install .                                                           # Python
   (~200 s), `test_hodlr`, `test_twoport`, `test_dipole` (~170 s), `test_curved` (~90 s) und `test_python` (~85 s).
   Bei Änderungen nur die betroffenen Tests laufen lassen; vor Versionen, die gemeinsam genutzten Code ändern, den vollen
   Lauf. Lange Läufe im Hintergrund mit Protokolldatei starten.
+  Linux-Server (2 × EPYC 9015, geteilt, `OMP_NUM_THREADS=1 ctest -j 16 --timeout 28800`, Stand v0.75): volle Suite 31/31 in
+  2 h 35 min Wandzeit, bestimmt von `test_curved_layered` (9 281 s), dann `test_layered` (2 423 s), `test_optical_force`,
+  `test_dipole`, `test_curved` (je ≈ 1 000 s), `test_python` (807 s), `test_twoport` (798 s). Das Zeitlimit von ctest muss
+  deutlich über 2 h liegen (Voreinstellung 1 500 s). `test_curved_layered` mit 12 Threads direkt gestartet
+  (`OMP_NUM_THREADS=12 stdbuf -oL ./build/test_curved_layered`) braucht etwa 15 Minuten; nur die Prüfung „leere dünne Schicht
+  bitgleich“ (Teil 12a) verlangt einen Thread.
 - Python-Tests: `bindings/python/tests/test_python.py` (eigener Runner, pytest-kompatibel, `test_*`-Funktionen), braucht
   `CBEM_TOOLS_DIR=tools` für die Mie-Referenzen; in ctest als `test_python`, immer mit `OMP_NUM_THREADS=1` (vergleicht Wege
   bitgenau, die H-Matrix summiert mit mehreren Threads in nicht festgelegter Reihenfolge).
@@ -108,7 +114,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
   - schlägt eine Schwelle fehl, zuerst klären, welche Seite ungenau ist (mehrfach war es die Referenz), nicht die
     Schwelle aufweichen; unerwartete Ergebnisse offen berichten.
 - **H-Matrix:** Einträge seit v0.56 in einfacher Genauigkeit gespeichert (`HMatrixParams::single_precision`), gekrümmte
-  Elemente mit eta = 2 und ACA-Toleranz 10⁻⁶ (`curved_hmatrix_params()`, v0.57); bitgenaue Vergleiche zwischen Bauten nur mit gleichen Schaltern.
+  Elemente mit eta = 2, ACA-Toleranz 10⁻⁶ und ACA auf Quadraturpunkten (`curved_hmatrix_params()`, v0.57; `point_aca` seit der Linux-Messung
+  nach v0.75 an); bitgenaue Vergleiche zwischen Bauten nur mit gleichen Schaltern.
 - **Bestehende Pfade nicht verändern:** Neue Diskretisierungen kamen als zusätzliche Klassen; der konstante Pfad blieb
   Operation für Operation gleich (Regressionswerte, z. B. `test_scattering` 0,20291).
 - Python-Anbindung: `keep_alive` für Objekte mit Referenzmembern, GIL freigeben (`nogil`, `call_guard`), Vektor-Member als
@@ -120,6 +127,16 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 
 - `pkill -f <muster>` trifft auch die eigene Shell, wenn das Muster in der Befehlszeile steht; Prozesse per PID beenden.
 - Lang laufende Befehle (Bau, ctest) mit `setsid nohup … &` in eine Protokolldatei starten und kurz abfragen.
+  Programme, die in eine Datei schreiben, puffern ihre Ausgabe bis zum Ende (`stdbuf -oL` davor, oder `fflush`); ctest zeigt die
+  Ausgabe bestandener Tests nur in `build/Testing/Temporary/LastTest.log`, und die Datei wird mit dem nächsten Lauf überschrieben.
+  `pgrep -x name` findet nichts, wenn der Name länger als 15 Zeichen ist (`test_curved_layered`): `pgrep -f` mit Muster, das nicht in der
+  eigenen Befehlszeile steht, oder auf die PID warten (`kill -0`). Der Server hat 16 physische Kerne (32 Threads mit SMT, bringen
+  nichts), ist mit anderen Nutzern geteilt (Last 13–25): Zeitmessungen zweimal wiederholen, Abweichungen von mehr als 5 %
+  zwischen den Läufen kommen vor; Zeiten nie vom Mac oder Windows-Rechner übernehmen.
+- Tests mit `np.allclose(..., atol=0)` gegen eine Referenz, die exakte Nullen enthält (Dipol in z-Richtung: x, y), scheitern an
+  Rundungsresten von 10⁻²⁰; `atol` relativ zur Größe der Referenz setzen.
+- Impulsbilanzen mit Dipolen sind Differenzen großer Kräfte (|F| ≈ 0,8 gegen |Π| ≈ 5·10⁻⁴) und konvergieren erst mit dem Netz
+  (720 Elemente: 8·10⁻³ bis 0,2, 1 280: 6·10⁻⁴ bis 0,06); Grenzen immer zusammen mit einer Konvergenzprüfung setzen.
 - Windows/MinGW (MSYS2 ucrt64): Programme werden statisch gelinkt (`-static` in `CMakeLists.txt`). Ohne das luden sie
   über den PATH die `libstdc++-6.dll` aus Git for Windows, und `test_materials`/`test_gmsh` stürzten in den Dateistreams ab.
 - Apple clang auf arm64 fasst `a*b + c` standardmäßig zu FMA zusammen (`-ffp-contract=on`), GCC auf x86 ohne
@@ -155,16 +172,26 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
 
 ## Offene Aufgaben (priorisiert)
 
-1. **Aufbau gekrümmter Elemente weiter beschleunigen**: auf dem Windows-Rechner (v0.57) 23 s bei 1 280 Elementen
-   (Gold, ein Kern, `prototype/curved/build_profile.cpp`): H-Matrizen ≈ 11 s (ACA auf Quadraturpunkten seit v0.64 eingebaut,
-   `HMatrixParams::point_aca`, Laufzeit auf dem Linux-Rechner noch zu messen, dann Voreinstellung entscheiden; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
-   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Kein großer Einzelhebel mehr (results_curved.md).
+1. **Produktkern der gekrümmten H-Matrix (`CurvedHMatrix::apply`) beschleunigen** (Messung auf dem Linux-Rechner nach v0.75,
+   `prototype/curved/solve_profile.cpp`, results_curved.md „Messung: Lösen gekrümmter Elemente“): Das Lösen ist 33–45 % von
+   Aufbau + Lösen und zu 73–93 % einer Iteration H-Matrix-Produkt. Das Produkt ist rechengebunden, nicht speichergebunden:
+   0,4 GB/s je Kern gegen 12,6 GB/s Kopierbandbreite, mit 16 Threads 4,4 GB/s gegen 29,6; geschätzt nur etwa 3,5 GFlop/s je Kern.
+   `-march=native` bringt nur −18…−21 % auf das Produkt. Vorschlag (nicht gemessen): Vektorisierung in einfacher Genauigkeit,
+   die 8 Koeffizienten der ψ-Basis als Matrix-Matrix-Produkt, kleine Blöcke vom Rang 14 gruppieren; geschätzt Faktor 2–4 auf das
+   Produkt, −15…−30 % auf Aufbau + Lösen. Zweiter, kleinerer Hebel: GMRES-Vektoroperationen parallelisieren (Rest 0–17 % einer
+   Iteration, wächst mit der Threadzahl). Auf dem Server 16 Threads statt 32 (16 physische Kerne, SMT bringt nichts).
+2. **Aufbau gekrümmter Elemente weiter beschleunigen**: auf dem Windows-Rechner (v0.57) 23 s bei 1 280 Elementen
+   (Gold, ein Kern, `prototype/curved/build_profile.cpp`): H-Matrizen ≈ 11 s (ACA auf Quadraturpunkten, `HMatrixParams::point_aca`,
+   seit der Linux-Messung nach v0.75 Voreinstellung: H-Matrizen −34…−40 % mit einem Kern, −18…−34 % mit 12, −28…−32 % mit 32 Threads,
+   −30 % bei 11 520 Elementen; Fernblöcke (t, s)/(s, t) paaren, geschätzt −8 %), getrennte Nahpaare
+   6,5 s, Sauter-Schwab ≈ 4,6 s (seit v0.57 gepaart). Auf dem Linux-Server (2 × EPYC 9015, geteilt) Aufbau mit Nahfeld bei
+   5 120 Elementen 308–548 s mit einem Kern, 37 s mit 32 Threads. Kein großer Einzelhebel mehr (results_curved.md).
    Sauter-Schwab auf verzerrten Elementen (längste Kante/Höhe > 1,7) konvergiert langsam (Ausreißer bis 10⁻⁴ auf
-   Gmsh-Netzen) – Ordnung nach Elementform wählen? Lösen kostet so viel wie der Aufbau. Immer erst messen.
-2. **Nahfeld und Kräfte auf gekrümmten Elementen (Rest):** Karten seit v0.61 mit H-Matrix (ab 4 000 Punkten, so schnell
+   Gmsh-Netzen) – Ordnung nach Elementform wählen? Immer erst messen.
+3. **Nahfeld und Kräfte auf gekrümmten Elementen (Rest):** Karten seit v0.61 mit H-Matrix (ab 4 000 Punkten, so schnell
    wie eben); die Kraft (2 048 Punkte) bleibt direkt, ihr ACA-Aufwand ist von der Arithmetik der langen Zeilen (28 Spalten je
    Element) bestimmt, nicht von Kernauswertungen. Kraft aus Randspuren und Fernfeld nur als zusätzliche Gegenprobe.
-3. Gekrümmte Elemente: Vorkonditionierung gemessen (results_curved.md): Iterationen durch das Hauptsymbol (Materialkontrast)
+4. Gekrümmte Elemente: Vorkonditionierung gemessen (results_curved.md): Iterationen durch das Hauptsymbol (Materialkontrast)
    festgelegt, lokale Vorkonditionierer (Block, HODLR) wirkungslos; Krylov-Recycling über mehrere rechte Seiten
    ebenfalls gemessen und ohne Nutzen (≤ 16 % Iterationen, keine Zeit; breites Spektrum ohne Ausreißer). Offen nur noch
    Calderón-Vorkonditionierung (jede Iteration etwa doppelt so teuer).
@@ -173,8 +200,8 @@ Strahlen, Dipole, Nahfeld, Kräfte, chirale Anregung).
    Kanten übereinanderliegender Elemente (etwa h/d äußere Blätter; gradierte äußere Regel?),
    Zweitor auf gekrümmten Elementen (dünne Schichten erster Ordnung seit v0.73, chiral seit v0.75; Felder in Schichten auch
    für ebene Elemente seit v0.74).
-4. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
-5. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
+5. Wheels für weitere Plattformen (Typ-Stubs seit v0.68).
+6. Ältere offene Punkte aus `README.md`/`docs/ARCHITECTURE.md`: reflexionsfreier Abschluss an 3D-Kanten, Streckung um
    Spitzen im C++-Kern, Substrate, parallele Tests auf Mehrkernrechnern, Stabilität der Dünnschicht-Näherung für d ≳ h.
 
 ## Kurzbeispiel (Python)

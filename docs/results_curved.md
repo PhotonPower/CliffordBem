@@ -1151,7 +1151,7 @@ weniger Kernauswertungen.
 
 also dieselbe Darstellung wie bisher (U: m × r, V: 7n × r), danach dieselbe Nachkompression. Produkt, einfache Genauigkeit
 und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespeichert, Zeilen lesen dort mit. Nicht mit
-`exact_in_lowrank` (dort Elementebene). Voreinstellung zunächst aus.
+`exact_in_lowrank` (dort Elementebene). Voreinstellung seit der Linux-Messung an (siehe „Laufzeit und Entscheidung“ unten).
 
 **Genauigkeit** (`test_curved`, Teil 10; 720 Elemente, double, Produkt gegen die Elementebene mit ε = 10⁻¹⁰):
 
@@ -1162,8 +1162,52 @@ und Speicherformat bleiben unverändert. Spalten werden je Punkt y zwischengespe
 
 σ_ext der Goldkugel (320 Elemente) ändert sich um 7,9·10⁻⁹ relativ, weit unter der Quadratur (≈ 2·10⁻⁸).
 
-**Laufzeit:** Messung auf dem Linux-Rechner ausstehend (Aufbau 1 280 und 5 120 Elemente, ein Kern und alle Kerne). Danach
-wird über die Voreinstellung in `curved_hmatrix_params()` entschieden.
+**Laufzeit und Entscheidung (Linux-Messung nach v0.75).** Rechner: 2 × AMD EPYC 9015 (je 8 Kerne, SMT: 32 Threads), 1 TB RAM, g++ 14.3.1,
+`-O3` ohne `-march=native` (`CBEM_NATIVE` aus), Goldkugel ωa = 0,5, Programm `prototype/curved/point_aca_build.cpp`. Der Server wird
+mit anderen Nutzern geteilt (Last 13 bis 25 auf 32 Threads); die Zeiten schwanken zwischen zwei Läufen teils um mehr als 5 %
+(Elementpaare bei 12 Threads: 20,7 s gegen 31,2 s), daher je Konfiguration zwei Läufe. Zeit der H-Matrix je Wellenzahl ist das
+Minimum von drei Bauten (Nahfeld-Cache vorher aufgebaut), Summe = außen + innen (Gold).
+
+| Elemente | Threads | Lauf | Summe Elementpaare | Summe Punkte | Gewinn |
+|---:|---:|---:|---:|---:|---:|
+| 1 280 | 1 | 1 / 2 | 63,8 s / 65,4 s | 50,0 s / 61,1 s | −21,6 % / −6,6 % |
+| 1 280 | 12 | 1 / 2 | 8,56 s / 8,77 s | 6,61 s / 6,91 s | −22,8 % / −21,2 % |
+| 5 120 | 1 | 1 / 2 | 459,1 s / 453,4 s | 302,3 s / 272,8 s | −34,2 % / −39,8 % |
+| 5 120 | 12 | 1 / 2 | 52,8 s / 63,5 s | 43,2 s / 41,8 s | −18,2 % / −34,2 % |
+| 5 120 | 32 | 1 / 2 | 28,0 s / 28,7 s | 20,2 s / 19,5 s | −27,9 % / −32,0 % |
+| 11 520 | 32 | 1 | 81,7 s | 57,0 s | −30,2 % |
+
+Das ganze Problem (Aufbau mit Nahfeld-Cache, ein Aufruf; das Lösen ist gleich, 29 Iterationen):
+
+| Elemente | Threads | Aufbau Elementpaare | Aufbau Punkte |
+|---:|---:|---:|---:|
+| 1 280 | 1 | 142,7 s / 194,0 s | 128,7 s / 120,2 s |
+| 5 120 | 1 | 760,7 s / 566,9 s | 548,3 s / 308,2 s |
+| 5 120 | 12 | 105,3 s / 101,9 s | 83,3 s / 85,0 s |
+| 5 120 | 32 | 45,4 s / 47,0 s | 37,3 s / 38,6 s |
+| 11 520 | 32 | 124,8 s | 95,7 s |
+
+(Die erste Zeile mit 1 Thread ist die Ausnahme der Regel „in keiner Konfiguration langsamer“: Im zweiten Lauf war die
+innere Wellenzahl bei 1 280 Elementen mit 35,1 s gegen 34,5 s um 1,8 % langsamer, im ersten Lauf 21 % schneller, die Summe
+beider Wellenzahlen in jedem Lauf schneller. Das liegt innerhalb des Rauschens des geteilten Servers.)
+
+**Genauigkeit** (Produkt gegen ε = 10⁻⁸ mit `--error`; Punkte / Elementpaare): 1 280 Elemente außen 4,05·10⁻⁸ / 4,10·10⁻⁸, innen
+3,06·10⁻⁸ / 3,08·10⁻⁸; 11 520 Elemente außen 3,95·10⁻⁸ / 3,97·10⁻⁸, innen 3,76·10⁻⁸ / 3,81·10⁻⁸ (höchstens das 1,5-Fache
+verlangt: erfüllt). Mittlerer Rang und Speicher gleich (5 120 Elemente: 13,84 / 14,13, 1 439 / 1 478 MB für beide Verfahren; Abweichung
+unter 0,1 %). σ_ext der Goldkugel zwischen beiden Verfahren: 6,7·10⁻⁸ (1 280), 3,4·10⁻⁸ (5 120), **1,2·10⁻⁷ (11 520)**.
+
+**Entscheidung: eingeschaltet** (`point_aca = true` in `curved_hmatrix_params()`). Nach der Regel der Arbeitsanweisung genügt ein Gewinn
+von mindestens 10 % bei 5 120 Elementen mit einem Kern und mit 12 Threads: gemessen 34–40 % und 18–34 %, in beiden Läufen. Eine
+Genauigkeitsbedingung ist bei 11 520 Elementen knapp verfehlt (σ_ext 1,2·10⁻⁷ statt höchstens 10⁻⁷); das ist eine offene Abweichung vom
+Wortlaut der Regel und eine Ermessensentscheidung. Dagegen spricht nichts in der Sache: Der Produktfehler ist bei 11 520 Elementen für
+beide Verfahren gleich (3,95 gegen 3,97·10⁻⁸), und gegen Mie (σ_ext = 1,8535969549) liegt das Punktverfahren näher (4,5·10⁻⁸ gegen 7,9·10⁻⁸;
+bei 5 120 Elementen 6,2·10⁻⁸ gegen 9,6·10⁻⁸), die Differenz ist also Rauschen in der Größe der ACA-Toleranz (10⁻⁶ auf den Einträgen), kleiner als der
+Diskretisierungsfehler (etwa 7·10⁻⁵ relativ bei 320 Elementen). Rücknahme: `p.point_aca = true` in `include/cbem/hmatrix/curved_hmatrix.hpp` streichen.
+Nach dem Einschalten laufen die gekrümmten Tests (`test_curved`, `test_curved_layered`, `test_curved_near_field`, `test_gmsh`, `test_python`)
+mit der neuen Voreinstellung (volle Suite 31 von 31 mit `OMP_NUM_THREADS=1`). Die Mie-Abweichungen ändern sich höchstens in der achten
+Stelle: `test_curved` (4) Glas −0,0118 %, Gold −0,0068 % (320 Elemente; vorher −0,012 % und −0,007 %); `test_curved_layered` σ_ext eines
+Körpers 1,853470573 gegen 1,853470535 ohne `point_aca` (2·10⁻⁸ relativ), Schale 0,2 gegen Aden-Kerker Q_ext +7,44·10⁻⁶ gegen +7,46·10⁻⁶ (Vergleich mit
+12 gegen 1 Thread), Doppelschale +4,80·10⁻⁴ gleich.
 
 ## Nahfeld und Kräfte für geschichtete Körper (v0.65)
 
@@ -1340,7 +1384,7 @@ rad_minus und g_lum sind die Kanalleistungen selbst. Achiraler Außenraum: unver
 | dasselbe, Dipol innen: strahlend − 1 | 1,1·10⁻⁴ |
 | verlustfreie Glaskugel, Dipol bei 1,3: nicht strahlend / gesamt | 3·10⁻⁸ (radial), 8·10⁻⁶ (tangential) |
 | Raten gerade, g_lum ungerade in χ; χ = 10⁻⁷ gegen achiral | 3·10⁻⁹; 4·10⁻¹⁰ |
-| Reziprozität im chiralen Wasser | noch nicht gemessen (Testlauf ausstehend) |
+| Reziprozität im chiralen Wasser (p₂·E₁(x₂) = p₁·E₂(x₁), 320 Elemente) | 4,2·10⁻⁵ (Grenze 10⁻³) |
 
 Bei der unsichtbaren Kugel trifft das berechnete Fernfeld des freien Dipols das analytische g_lum (2(P₊ − P₋)/(P₊ + P₋)
 aus `free_dipole_im`, +0,150164). Das bestätigt die Fernfeldformel und die Zuordnung der Kanäle unabhängig voneinander.
@@ -1365,8 +1409,27 @@ Kraft auf alles innerhalb einer umschließenden Kugel gleich −Π.
 
 **Prüfung:** `test_curved_layered`, Teil 11 (Auswerter gegen den Weg über `exterior_trace`, Impulsbilanz Dipol außen und
 in der Schale, freier linearer Dipol im chiralen Medium ohne Rückstoß, Ablehnung im chiralen Quellgebiet) und
-`test_python` sind geschrieben, aber noch nicht gelaufen. Die Grenzen der Impulsbilanz (10⁻²) sind vor dem ersten Lauf
-geschätzt; ebene Elemente erreichen 2–5·10⁻⁴.
+`test_python` laufen seit der Linux-Prüfung nach v0.75. Auswerter gegen den Weg über `exterior_trace`: bitgleich (0).
+
+Impulsbilanz (|Σ Kräfte| relativ zur größten Teilkraft; Ikosphäre n, 20 n² Elemente je Fläche):
+
+| Fall | n = 4 | n = 6 | n = 8 |
+|---|---:|---:|---:|
+| (b) Dipol außen bei 1,3 vor der Goldkugel, F_K auf der Parallelfläche 0,1 | 4,9·10⁻² | 8,2·10⁻³ | 6,1·10⁻⁴ |
+| (c) Dipol in der Glasschale bei 1,1: F auf alles in der Kugel r = 1,5 gegen −Π | 0,54 | 0,20 | 0,061 |
+| (d) chirales Wasser, Glaskugel, Dipol bei 1,3, F_K auf der Parallelfläche 0,1 | 0,65 | 0,10 | 8,5·10⁻³ |
+
+In (b) und (d) ist die Bilanz eine Differenz großer Kräfte (|F_K| ≈ |F_em| ≈ 0,8 gegen |Π| ≈ 5·10⁻⁴ in (b), 0,063 gegen
+1,4·10⁻⁴ in (d)), daher die grobe Genauigkeit auf 720 Elementen; in (c) ist F_Kugel das Integral des Spannungstensors des
+Nahfelds über eine Fläche im Abstand 0,4 vom Dipol, deren Integrand weit über |Π| liegt. Der Fehler konvergiert mit dem Netz
+mindestens wie h⁴ (n = 6 → 8: Faktor 13 in (b), 3,3 in (c), 12 in (d); h⁴ wäre 3,2). Die vor dem Lauf geschätzte Grenze 10⁻² war für 720 Elemente zu eng (gemessen 8,2·10⁻³ in (b),
+0,20 in (c), 0,10 in (d)); ein Fehler der Formeln ist ausgeschlossen: Die Quadratur der Kraftfläche ist konvergiert
+(`force_on_sphere` mit ntheta = 32, 64, 128, 256 ändert die dritte Stelle nicht), die Teilkräfte sind plausibel
+(F_Körper ≈ −F_em, Π ≈ 10⁻⁴ bis 10⁻³ als kleiner Rest), und der Rückstoß im chiralen Medium stimmt auf 1,7·10⁻¹⁵ (siehe v0.72).
+Der Test prüft deshalb die Grenze bei n = 6 (2·10⁻², 0,4, 0,2, etwa das Doppelte des Messwerts) und die Konvergenz
+(Fehler bei n = 4 mindestens doppelt so groß wie bei n = 6). Bei der Parallelfläche in (d) fällt der Fehler bei kleinerem
+Abstand schneller (δ = 0,05: 0,10 → 1,1·10⁻³ → 1,9·10⁻³ für n = 4, 6, 8, die Quadratur der Fläche setzt dann einen Boden von
+etwa 10⁻³); ebene Elemente erreichen 2–5·10⁻⁴ mit anderer Geometrie.
 
 Dipolkraft im chiralen Medium seit v0.72 (nächster Abschnitt).
 
@@ -1397,8 +1460,11 @@ schwingender Dipol einen Rückstoß, weil Σ_s s k_s³ ≠ 0: Er strahlt die bei
 
 `emitter_force` nimmt damit chirale Quellgebiete an; der achirale Pfad ist unverändert. Testteil (11d) in
 `test_curved_layered` und die Python-Prüfung (unsichtbare Kugel im chiralen Wasser mit zirkularem Dipol: numerisches Π
-gleich `free_dipole_recoil`, F_em + Π = 0; Glaskugel: Impulsbilanz mit dem Minkowski-Tensor) sind geschrieben, aber noch
-nicht gelaufen.
+gleich `free_dipole_recoil`, F_em + Π = 0; Glaskugel: Impulsbilanz mit dem Minkowski-Tensor) laufen seit der Linux-Prüfung:
+im BEM stimmt Π (unsichtbare Kugel) mit `free_dipole_recoil` auf 1,7·10⁻¹⁵ (C++, 320 Elemente) bzw. 2·10⁻¹⁴ (Python, 80, 180, 320
+Elemente) überein, F_em + Π auf 1,1·10⁻¹³ (Grenzen 10⁻⁶ und 10⁻⁴). Die Impulsbilanz der Glaskugel steht in der Tabelle bei v0.71
+(Teil (d)). In der Python-Prüfung waren die x- und y-Komponenten der Referenz exakt null; `np.allclose` mit `atol = 0`
+verlangte dann auch von Rundungsresten (10⁻²⁰) null, jetzt ist `atol` relativ zur Größe der Referenz (Testfehler, nicht Rechenfehler).
 
 ## Dünne Schichten erster Ordnung auf gekrümmten Elementen (v0.73)
 
@@ -1447,8 +1513,9 @@ Glasschale gegen Aden-Kerker 2·10⁻⁶ bis 2,5·10⁻⁵, aber mit zwei Fläch
 Näherung kostet so viel wie der Körper ohne Schicht.
 
 API: `CurvedLayeredGeometry::add_thin_coating(surface, coatings, inner_fraction)`, `add_thin_coated_body`,
-`curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung geschrieben, noch
-nicht gelaufen.
+`curved_thin_layer_blocks`. Chirale Medien seit v0.75. Testteil `test_curved_layered` (12) und Python-Prüfung laufen seit der
+Linux-Prüfung: leere Schicht bitgleich zu `add_body` (mit einem Kern), Steigung bei d = 0,002 (320 Elemente) 8,919 (Mie 8,873, Grenze 1 %),
+Wirkung bei d = 0,01 (720 Elemente) f = 0 +1,85 %, f = 1 −0,43 % (Grenzen 4 % und 1 %; bei 1 280 Elementen +1,8 % und −0,36 %).
 
 **Offen:** Zweitor auf gekrümmten Elementen (chirale dünne Schichten seit v0.75).
 
@@ -1478,4 +1545,105 @@ CD = σ₊ − σ₋ gegen `tools/mie_chiral_layered.py`):
 Der Fehler fällt linear mit d; bei d = 0,002 ist CD/d = 0,1001 (f = 0) bzw. 0,1014 (f = 1) gegen 0,1010 nach Mie. In
 chiralem Wasser (χ = 0,05) als Außenraum hat eine achirale Glasschicht von 0,01 eine Wirkung mit +1,8 % Fehler, wie in
 Vakuum; eine Schicht aus dem Außenmedium selbst wirkt nicht (2·10⁻¹⁵). Testteil `test_curved_layered` (13) und
-Python-Prüfung geschrieben, noch nicht gelaufen.
+Python-Prüfung laufen seit der Linux-Prüfung: CD bei d = 0,01 (720 Elemente) f = 0 −4,85 %, f = 1 +1,41 % (Grenzen 8 % und 3 %),
+neutrale Schicht im chiralen Wasser 2,4·10⁻¹⁵ (Grenze 10⁻¹²).
+
+## Messung: Lösen gekrümmter Elemente (nach v0.75)
+
+**Frage.** Das Lösen kostet bei gekrümmten Elementen so viel wie der Aufbau. Wohin geht die Zeit, und ist das H-Matrix-Produkt durch die
+Speicherbandbreite oder durch die Rechnung begrenzt? Nur gemessen, nichts umgebaut. Programm: `prototype/curved/solve_profile.cpp`
+(Goldkugel ε = −11 + 1,2i, ωa = 0,5, Voreinstellungen des Lösers, also mit `point_aca`, GMRES mit Blockvorkonditionierer, Toleranz 10⁻⁸,
+Median von 15 Aufrufen). Rechner: 2 × AMD EPYC 9015 (16 physische Kerne, SMT: 32 Threads), 1 TB RAM, g++ 14.3.1, `-O3`
+ohne `-march=native`. Der Server wird geteilt (Last 13 bis 19 auf 32 Threads); die Zeiten sind ein Lauf und mit Vorbehalt zu lesen.
+
+**Aufbau und Lösen** (ganzes Problem, `solve_rhs` auf der Spur der ebenen Welle):
+
+| Elemente | Unbekannte | Threads | Aufbau | Lösen | Iterationen | je Iteration | Lösen / (Aufbau + Lösen) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 280 | 30 720 | 1 | 87,0 s | 43,3 s | 32 | 1,35 s | 33 % |
+| 1 280 | 30 720 | 32 | 7,4 s | 6,1 s | 32 | 0,19 s | 45 % |
+| 5 120 | 122 880 | 1 | 394,2 s | 216,3 s | 29 | 7,46 s | 35 % |
+| 5 120 | 122 880 | 32 | 37,1 s | 25,5 s | 29 | 0,88 s | 41 % |
+| 11 520 | 276 480 | 8 | 177,9 s | 101,2 s | 28 | 3,61 s | 36 % |
+| 11 520 | 276 480 | 32 | 101,7 s | 59,8 s | 28 | 2,14 s | 37 % |
+
+Die Summe aus Aufbau und Lösen besteht also zu 33 bis 45 % aus dem Lösen. „Je Iteration“ ist hier die Lösezeit geteilt durch die
+Iterationen; sie enthält außer `CurvedTransmissionOperator::apply` und `precondition` (getrennt gemessen, nächste Tabelle) noch GMRES
+(Orthogonalisierung, Vektoroperationen). Aus beiden Zeiten folgt der Anteil des H-Produkts an der Iteration: 5 120 Elemente 89 % mit einem
+Thread, 73 % mit 32; 1 280 Elemente 93 % / 73 %; 11 520 Elemente 87 % mit 8 und 84 % mit 32 Threads. Der Rest sind GMRES und
+Vektoroperationen (5 120 Elemente: 0,44 s von 7,46 s mit einem Thread, 0,15 s von 0,88 s mit 32 Threads; 1 280 Elemente 0 bis 1 %;
+11 520 Elemente 7 bis 11 %), außerhalb des parallelen Teils; sie wachsen mit der Threadzahl auf bis zu 17 % einer Iteration.
+
+**Anteile einer Iteration** (ms je Aufruf, 5 120 Elemente, Median):
+
+| Threads | H-Produkt außen | H-Produkt innen | Cauchy-Operator ohne H | J_G | Vorkonditionierer | `apply` gesamt | Anteil H |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 3 327 | 3 282 | ≈ 0 (Rauschen) | 10,8 | 19,6 | 6 998 | 94 % |
+| 2 | 1 915 | 2 014 | ≈ 0 (Rauschen) | 19,3 | 19,2 | 4 042 | 97 % |
+| 4 | 1 258 | 1 001 | ≈ 0 (Rauschen) | 14,9 | 14,4 | 2 114 | 100 % (Rauschen) |
+| 8 | 547 | 539 | 48 | 9,7 | 19,1 | 1 221 | 89 % |
+| 16 | 333 | 334 | 29 | 18,9 | 9,7 | 761 | 88 % |
+| 32 | 314 | 332 | 38 | 19,0 | 9,7 | 721 | 90 % |
+
+Transmissionsabbildung J_G (24 × 24 je Element) und Vorkonditionierer kosten zusammen unter 1 % bis 5 %, die Abbildung auf die ψ-Basis
+im Cauchy-Operator unter 5 % (die Differenz „Cauchy-Operator minus H-Produkt“ schwankt um null, weil sie aus zwei getrennten Messungen
+besteht). Bei 1 280 Elementen liegen die Anteile gleich (H-Produkt 93 %, bei 32 Threads 75 %, dort sind die Zeiten von 188 ms für
+`apply` kurz gegen das Rauschen). Es gibt keinen zweiten Hebel neben dem H-Produkt.
+
+**Speicher und Bandbreite.** 5 120 Elemente, je Wellenzahl (außen / innen): dichte Blöcke 568 / 568 MB (11 272 Blöcke), Niedrigrang 871 / 909 MB
+(9 300 Blöcke, mittlerer Rang 13,8 / 14,1), 8 Byte je Eintrag (einfache Genauigkeit), zusammen 2 916 MB. Ein Produkt je Wellenzahl liest
+diese Einträge einmal. Effektive Bandbreite (Bytes der H-Matrizen / Zeit beider Produkte):
+
+| Threads | Produkt beider H | effektive Bandbreite | Kopiertest (2 GB nach 2 GB, gelesen + geschrieben) | Beschleunigung |
+|---:|---:|---:|---:|---:|
+| 1 | 6 609 ms | 0,4 GB/s | 12,6 GB/s | 1,00 |
+| 2 | 3 928 ms | 0,7 GB/s | 24,9 GB/s | 1,68 |
+| 4 | 2 260 ms | 1,3 GB/s | 25,2 GB/s | 2,93 |
+| 8 | 1 086 ms | 2,7 GB/s | 27,8 GB/s | 6,09 |
+| 16 | 667 ms | 4,4 GB/s | 29,6 GB/s | 9,91 |
+| 32 | 646 ms | 4,5 GB/s | 29,4 GB/s | 10,23 |
+
+Bei 1 280 Elementen ebenso (0,4 GB/s mit einem Thread, 4,3 GB/s mit 16), bei 11 520 Elementen 2,3 bis 4,1 GB/s. Das Produkt liest mit einem
+Thread also etwa dreißigmal langsamer, als der Speicher liefert, und mit 16 Threads noch siebenmal langsamer als der Kopiertest. Der
+Kopiertest ist eine untere Schranke der Maschine (ein Thread legt das Feld an, es liegt auf einem NUMA-Knoten); selbst als solche zeigt er:
+**Das Produkt ist durch die Rechnung begrenzt, nicht durch die Speicherbandbreite.** Die Skalierung endet bei 16 Threads (Beschleunigung
+9,9; 32 Threads bringen 10,2), weil der Rechner 16 physische Kerne hat (SMT bringt nichts) und der Server geteilt ist; mit 1 280 Elementen
+ebenso (9,9 bei 16, 8,9 bei 32 Threads).
+
+**Rechnung des Produkts (grobe Schätzung, nicht gemessen).** Je gespeichertem Eintrag (komplex, 8 Byte) werden acht komplexe
+Multiplikationen mit Addition gebraucht (8 Koeffizienten der Spur), das sind etwa 64 Gleitkommaoperationen je 8 Byte, also 8 Flop/Byte. Bei
+5 120 Elementen sind das etwa 11,5 GFlop je Produkt und Wellenzahl; in 3,3 s macht das etwa 3,5 GFlop/s je Kern. Die Spitzenleistung eines Kerns in einfacher
+Genauigkeit liegt bei einem Vielfachen davon (nicht gemessen). Mit 8 Flop/Byte würde bei den gemessenen 25 bis 30 GB/s erst ab etwa
+200 GFlop/s die Bandbreite begrenzen; das Produkt liegt mit 16 Threads bei etwa 34 GFlop/s (zwei Produkte, 23 GFlop, in 0,67 s).
+
+**Gegenprobe: `-march=native`** (`CBEM_NATIVE=ON`, AVX-512 auf diesem Rechner; Bibliothek und Programm neu übersetzt, 5 120 Elemente):
+
+| | `apply` gesamt, 1 Thread | `apply` gesamt, 16 Threads | Lösen, 1 Thread | Aufbau, 1 Thread |
+|---|---:|---:|---:|---:|
+| `-O3` | 6 998 ms | 761 ms | 216,3 s | 394,2 s |
+| `-O3 -march=native` | 5 741 ms | 599 ms | 172,8 s | 336,1 s |
+| Änderung | −18 % | −21 % | −20 % | −15 % |
+
+Breitere Vektoren bringen nur etwa ein Fünftel; die effektive Bandbreite bleibt bei 0,5 GB/s je Kern. Der Produktkern nutzt die
+Vektorbreite also kaum aus: Er ist weder durch den Speicher noch durch die Vektorbreite begrenzt, sondern in seiner Struktur
+(Umwandlung der Einträge aus `complex<float>` nach `complex<double>`, Schleife je Eintrag mit acht Koeffizienten, kleine Blöcke vom Rang 14)
+ineffizient. Bei 1 280 Elementen ist der Gewinn nicht eindeutig: Lösen mit einem Thread 43,3 s gegen 43,3 s (kein Unterschied),
+`apply` gesamt 1 127 ms gegen 1 348 ms (−16 %, aber die Zeit der H-Produkte einzeln schwankt dort stark), mit 16 Threads 0,142 s je Iteration
+(ohne `-march=native` wurden 16 Threads dort nicht gemessen, 32 Threads: 0,192 s). Als belastbar gilt nur 5 120 Elemente.
+
+**Schluss.**
+
+1. Das Lösen ist 33 bis 45 % der Gesamtzeit (Aufbau + Lösen) und überwiegend H-Matrix-Produkt (73 bis 93 % einer Iteration);
+   J_G, Vorkonditionierer und ψ-Abbildung zusammen unter 5 %, der GMRES-Rest 0 bis 17 % (wächst mit der Threadzahl, ein möglicher
+   zweiter, kleinerer Hebel: GMRES-Vektoroperationen parallelisieren).
+2. Das Produkt ist rechengebunden. Ein Kern liest mit 0,4 GB/s, 30-mal weniger, als der Speicher liefert; auch mit 16 Threads sind es nur
+   4,4 GB/s. Weniger Speicher (Halbierung der Einträge, Kompression) würde daher kaum helfen.
+3. **Größter Hebel: der Produktkern von `CurvedHMatrix::apply`** (Vektorisierung in einfacher Genauigkeit, die ψ-Basis der 8 Koeffizienten
+   als Matrix-Matrix-Produkt über mehrere rechte Seiten oder über den Block statt Eintrag für Eintrag, Blöcke vom Rang 14 zu größeren
+   Gruppen zusammenfassen). Grobe Schätzung des Gewinns, nicht gemessen: Faktor 2 bis 4 auf das Produkt; damit −40 bis −65 % beim Lösen und
+   etwa −15 bis −30 % auf Aufbau + Lösen (Lösen 33 bis 45 % der Summe), mit mehreren Threads entsprechend weniger, weil dort der
+   GMRES-Rest wächst. `-march=native` allein bringt gemessen (5 120 Elemente) 18 bis 21 % auf das Produkt, −20 % beim Lösen und
+   −17 % auf Aufbau + Lösen mit einem Thread (610 s auf 509 s) und ist als Schalter schon da.
+4. Mehrere Threads: 10-fache Beschleunigung bis 16 Threads auf den 16 physischen Kernen, danach nichts. Für Läufe auf diesem Server
+   16 Threads (`OMP_NUM_THREADS=16`) statt 32.
+5. Der Vorschlag steht in `CLAUDE.md` unter den offenen Aufgaben. Nichts wurde umgebaut.

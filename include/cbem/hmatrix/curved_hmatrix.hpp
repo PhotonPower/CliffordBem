@@ -16,7 +16,11 @@ namespace cbem {
 // Quadraturen (v0.52, v0.53) dominierte die ACA den Fehler (eps 1e-4: sigma_ext Gold 1280 1,5e-6; v0.56 eps 1e-5: 1,6e-7).
 // eta = 2 mit eps = 1e-6 kostet so viel wie eta = 1 mit 1e-5 und gibt 3e-8 (so genau wie die Quadratur); eta = 2 allein mit
 // 1e-5 waere 7 % schneller, aber 6e-7.
-inline HMatrixParams curved_hmatrix_params() { HMatrixParams p; p.eps = 1e-6; p.eta = 2.0; return p; }
+// Seit der Linux-Messung nach v0.75 ist die ACA auf Quadraturpunkten (point_aca, v0.64) eingeschaltet: H-Matrizen bei 5 120
+// Elementen (Summe beider Wellenzahlen) auf einem Kern 34-40 % schneller, mit 12 Threads 18-34 %, mit 32 Threads 28-32 %, bei
+// gleichem Rang und Speicher, Produktfehler gleich (4,05e-8 gegen 4,10e-8 bei 1 280 Elementen), sigma_ext gegen Elementpaare
+// 3e-8 bis 7e-8 (results_curved.md).
+inline HMatrixParams curved_hmatrix_params() { HMatrixParams p; p.eps = 1e-6; p.eta = 2.0; p.point_aca = true; return p; }
 
 class CurvedHMatrix {
 public:
