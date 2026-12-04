@@ -2426,6 +2426,6 @@ def write_gmsh22_quadratic(path: str, bodies: collections.abc.Sequence[Quadratic
     """
 BLADE_NAMES: tuple = ('1', 'e1', 'e2', 'e12', 'e3', 'e13', 'e23', 'e123')
 HAS_OPENMP: bool = True
-_SOURCE_DATA_DIR: str = '/Users/k/Documents/CliffordBem/CliffordBem/data/materials'
+_SOURCE_DATA_DIR: str
 __version__: str
 pi: float = 3.141592653589793
