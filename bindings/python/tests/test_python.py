@@ -758,8 +758,12 @@ def test_curved_layered():
     pc = (1.0, 1j, 0.0)                                                    # zirkular: Rueckstoss im chiralen Medium (v0.72)
     hu = Pu.solve_dipole((0, 0, 1.3), pc, options=so).h
     Pi = Pu.radiated_momentum(hu, (0, 0, 1.3), pc)
-    assert np.allclose(Pi, cb.free_dipole_recoil(host, 0.5, pc), rtol=1e-5, atol=0)
-    assert np.allclose(Pu.emitter_force(hu, (0, 0, 1.3), pc), -Pi, rtol=1e-3, atol=0)
+    # Die x- und y-Komponenten der Referenz sind exakt 0 (Dipol in z-Richtung); mit atol = 0 verlangte allclose auch von den
+    # Rundungsresten (1e-20) exakt 0. Daher atol relativ zur Groesse der Referenz. Gemessen (Linux, 80 / 180 / 320 Elemente):
+    # |Pi - Pi_frei| / |Pi_frei| = 2e-14 und |F + Pi| / |Pi_frei| = 3e-13 / 1e-13 / 1e-13.
+    Pref = np.asarray(cb.free_dipole_recoil(host, 0.5, pc))
+    assert np.allclose(Pi, Pref, rtol=1e-5, atol=1e-9 * np.abs(Pref).max())
+    assert np.allclose(Pu.emitter_force(hu, (0, 0, 1.3), pc), -Pi, rtol=1e-3, atol=1e-9 * np.abs(Pref).max())
     # duenne Schicht erster Ordnung (v0.73): ohne Schicht wie add_body, mit Schicht eine Wirkung in Richtung Aden-Kerker
     gt = cb.CurvedLayeredGeometry()
     assert gt.add_thin_coated_body(q2, gold, [cb.Coating(0.01, glass)]) == 1 and len(gt.thin[0]) == 1

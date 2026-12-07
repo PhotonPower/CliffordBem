@@ -433,8 +433,8 @@ int main() {
         std::printf("  Reziprozitaet im chiralen Wasser: %.1e\n", er);
         CHECK(er < 1e-3, "Reziprozitaet im chiralen Aussenraum verletzt: %.1e", er);
     }
-    // 11. Kraefte bei beliebiger Anregung (v0.71). Grenzen vor dem ersten Lauf geschaetzt (ebene Elemente: Impulsbilanz 2-5e-4);
-    //     beim ersten Lauf pruefen und begruenden. (a) ebene Welle: Auswerter gleich dem Weg ueber exterior_trace (v0.65);
+    // 11. Kraefte bei beliebiger Anregung (v0.71). Grenzen der Impulsbilanzen nach dem ersten Lauf auf Linux festgelegt (siehe
+    //     unten; die ebenen Elemente erreichen 2-5e-4 mit anderer Geometrie). (a) ebene Welle: Auswerter gleich dem Weg ueber exterior_trace (v0.65);
     //     (b) Dipol bei 1,3 vor der Goldkugel in Wasser: F_Koerper (Parallelflaeche 0,1) + F_em + Pi = 0; (c) Dipol in einer
     //     Glasschale bis 1,2 um den Goldkern: Kraft auf alles in der Kugel r = 1,5 (Koerper und Emitter) = -Pi;
     //     (d) chirales Wasser: Rueckstoss und Impulsbilanz (v0.72)
@@ -452,30 +452,40 @@ int main() {
             std::printf("  Kraft ebene Welle: Auswerter gegen exterior_trace %.1e\n", e);
             CHECK(e < 1e-12, "plane_wave_evaluator weicht ab: %.1e", e);
         }
-        for (int c = 0; c < 2; ++c) {
-            CurvedLayeredGeometry g(water);
-            if (c == 0) add_body(g, quadratic_icosphere(6), gold);
-            else add_layered_body(g, {quadratic_icosphere(6, 1.2), quadratic_icosphere(6)}, {glass, gold});
+        // Fehler der Impulsbilanzen (b), (c), (d) je Netzfeinheit n (Ikosphaere n: 20 n^2 Elemente je Flaeche). Messwerte
+        // Linux (n = 4 / 6 / 8, Netzfeinheit gleich fuer alle Flaechen): (b) 4.9e-2 / 8.2e-3 / 6.1e-4, (c) 0.54 / 0.20 / 0.061
+        // (relativ zum Groesseren von |F_Kugel| und |Pi|), (d) 0.65 / 0.10 / 8.5e-3. Der Fehler ist Diskretisierungsfehler
+        // (etwa h^4, die Quadratur der Kraftflaeche ist konvergiert: force_on_sphere mit ntheta 32 bis 256 aendert die dritte
+        // Stelle nicht), kein Fehler der Formeln. Die Bilanz ist eine Differenz grosser Kraefte (|F_K| ~ 0,8 gegen |Pi| ~ 5e-4), daher
+        // die grobe Genauigkeit bei 720 Elementen. Geprueft werden deshalb die Grenze bei n = 6 (etwa das Doppelte des Messwerts)
+        // und die Konvergenz: Fehler bei n = 4 mindestens doppelt so gross wie bei n = 6.
+        auto balance_b = [&](int n) {
+            CurvedLayeredGeometry g(water); add_body(g, quadratic_icosphere(n), gold);
             CurvedLayeredScatteringProblem P(g, om);
-            const Vec3 x0 = c == 0 ? Vec3(0, 0, 1.3) : Vec3(0, 0, 1.1);
+            const Vec3 x0(0, 0, 1.3);
             const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
             const NearFieldEval nf = P.dipole_field_evaluator(r.h, x0, pt);
-            const Vec3 Pi = P.radiated_momentum(r.h, x0, pt);
-            if (c == 0) {
-                const Vec3 Fb = force_on_offset(nf, water, P.exterior_mesh().flat, 0.1), Fe = P.emitter_force(r.h, x0, pt);
-                const real sc = std::max(norm(Fb), std::max(norm(Fe), norm(Pi)));
-                const double e = norm(Fb + Fe + Pi) / sc;
-                std::printf("  Impulsbilanz Dipol aussen (720): |F_K + F_em + Pi| / max %.1e (|F_K| %.3e, |F_em| %.3e, |Pi| %.3e)\n", e, norm(Fb), norm(Fe), norm(Pi));
-                CHECK(e < 1e-2, "Impulsbilanz Dipol aussen: %.1e", e);
-            } else {
-                const Vec3 Fs = force_on_sphere(nf, water, Vec3(0, 0, 0), 1.5);
-                const double e = norm(Fs + Pi) / std::max(norm(Fs), norm(Pi));
-                std::printf("  Impulsbilanz Dipol in der Schale (2 x 720): |F_Kugel + Pi| / max %.1e (|Pi| %.3e)\n", e, norm(Pi));
-                CHECK(e < 1e-2, "Impulsbilanz Dipol in der Schale: %.1e", e);
-            }
-        }
+            const Vec3 Pi = P.radiated_momentum(r.h, x0, pt), Fb = force_on_offset(nf, water, P.exterior_mesh().flat, 0.1), Fe = P.emitter_force(r.h, x0, pt);
+            const real sc = std::max(norm(Fb), std::max(norm(Fe), norm(Pi)));
+            const double e = norm(Fb + Fe + Pi) / sc;
+            std::printf("  Impulsbilanz Dipol aussen (n = %d): |F_K + F_em + Pi| / max %.1e (|F_K| %.3e, |F_em| %.3e, |Pi| %.3e)\n", n, e, norm(Fb), norm(Fe), norm(Pi));
+            return e;
+        };
+        auto balance_c = [&](int n) {
+            CurvedLayeredGeometry g(water); add_layered_body(g, {quadratic_icosphere(n, 1.2), quadratic_icosphere(n)}, {glass, gold});
+            CurvedLayeredScatteringProblem P(g, om);
+            const Vec3 x0(0, 0, 1.1);
+            const auto r = P.solve_dipole(x0, pt, CVec3{}, so);
+            const Vec3 Pi = P.radiated_momentum(r.h, x0, pt), Fs = force_on_sphere(P.dipole_field_evaluator(r.h, x0, pt), water, Vec3(0, 0, 0), 1.5);
+            const double e = norm(Fs + Pi) / std::max(norm(Fs), norm(Pi));
+            std::printf("  Impulsbilanz Dipol in der Schale (2 x %d): |F_Kugel + Pi| / max %.1e (|Pi| %.3e)\n", 20 * n * n, e, norm(Pi));
+            return e;
+        };
+        const double b4 = balance_b(4), b6 = balance_b(6), c4 = balance_c(4), c6 = balance_c(6);
+        CHECK(b6 < 2e-2 && b4 > 2 * b6, "Impulsbilanz Dipol aussen: n = 6 %.1e, n = 4 %.1e", b6, b4);
+        CHECK(c6 < 0.4 && c4 > 2 * c6, "Impulsbilanz Dipol in der Schale: n = 6 %.1e, n = 4 %.1e", c6, c4);
         {   // (d) chirales Wasser (v0.72): unsichtbare Kugel, zirkularer Dipol (Rueckstoss != 0): Pi numerisch = free_dipole_recoil,
-            //     F_em + Pi = 0; Glaskugel: F_Koerper (Minkowski-Tensor) + F_em + Pi = 0
+            //     F_em + Pi = 0; Glaskugel: F_Koerper (Minkowski-Tensor) + F_em + Pi = 0 (Konvergenz wie oben)
             const CVec3 pc{1.0, cplx(0, 1), 0.0};
             const Vec3 x0(0, 0, 1.3);
             CurvedLayeredGeometry g(host); add_body(g, quadratic_icosphere(4), host);
@@ -485,14 +495,18 @@ int main() {
             const double e1 = norm(Pi - Pa) / norm(Pa), e2 = norm(Fe + Pi) / norm(Pa);
             std::printf("  chirales Wasser, unsichtbare Kugel, zirkularer Dipol: Pi gegen free_dipole_recoil %.1e, F_em + Pi %.1e\n", e1, e2);
             CHECK(e1 < 1e-6 && e2 < 1e-4, "Rueckstoss im chiralen Medium: %.1e / %.1e", e1, e2);
-            CurvedLayeredGeometry g2(host); add_body(g2, quadratic_icosphere(6), glass);
-            CurvedLayeredScatteringProblem Q(g2, om);
-            const auto r2 = Q.solve_dipole(x0, pt, CVec3{}, so);
-            const Vec3 Fb = force_on_offset(Q.dipole_field_evaluator(r2.h, x0, pt), host, Q.exterior_mesh().flat, 0.1);
-            const Vec3 Fe2 = Q.emitter_force(r2.h, x0, pt), Pi2 = Q.radiated_momentum(r2.h, x0, pt);
-            const double e3 = norm(Fb + Fe2 + Pi2) / std::max(norm(Fb), std::max(norm(Fe2), norm(Pi2)));
-            std::printf("  Impulsbilanz im chiralen Wasser, Glaskugel (720): %.1e\n", e3);
-            CHECK(e3 < 1e-2, "Impulsbilanz im chiralen Aussenraum: %.1e", e3);
+            auto balance_d = [&](int n) {
+                CurvedLayeredGeometry g2(host); add_body(g2, quadratic_icosphere(n), glass);
+                CurvedLayeredScatteringProblem Q(g2, om);
+                const auto r2 = Q.solve_dipole(x0, pt, CVec3{}, so);
+                const Vec3 Fb = force_on_offset(Q.dipole_field_evaluator(r2.h, x0, pt), host, Q.exterior_mesh().flat, 0.1);
+                const Vec3 Fe2 = Q.emitter_force(r2.h, x0, pt), Pi2 = Q.radiated_momentum(r2.h, x0, pt);
+                const double e3 = norm(Fb + Fe2 + Pi2) / std::max(norm(Fb), std::max(norm(Fe2), norm(Pi2)));
+                std::printf("  Impulsbilanz im chiralen Wasser, Glaskugel (n = %d): %.1e\n", n, e3);
+                return e3;
+            };
+            const double d4 = balance_d(4), d6 = balance_d(6);
+            CHECK(d6 < 0.2 && d4 > 2 * d6, "Impulsbilanz im chiralen Aussenraum: n = 6 %.1e, n = 4 %.1e", d6, d4);
         }
     }
     // 12. Duenne Schichten erster Ordnung (v0.73), Goldkern Radius 1 mit Glasschicht in Vakuum, omega a = 0,5, Wirkung der
